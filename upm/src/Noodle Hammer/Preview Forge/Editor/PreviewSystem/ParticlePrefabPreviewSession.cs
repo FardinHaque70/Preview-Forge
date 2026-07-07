@@ -371,6 +371,16 @@ namespace NoodleHammer.PreviewForge.Editor
 			s_lastSetupAssetPath = null;
 		}
 
+		internal static void ShutdownForPlayModeTransition()
+		{
+			ClearSessionStateCache();
+		}
+
+		internal static int GetSessionStateCacheCountForTests()
+		{
+			return SessionStateByAssetPath.Count;
+		}
+
 		private void CacheCurrentSessionState()
 		{
 			if (string.IsNullOrEmpty(_prefabAssetPath))

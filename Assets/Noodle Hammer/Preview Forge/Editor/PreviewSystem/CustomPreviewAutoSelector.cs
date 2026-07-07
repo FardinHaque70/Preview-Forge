@@ -74,6 +74,7 @@ namespace NoodleHammer.PreviewForge.Editor
         private static string _modelImporterRearmSelectionKey;
         private static bool _updateHookRegistered;
         private static readonly HashSet<string> LoggedAppliedSelectionKeys = new();
+        private static bool s_initialized;
 
         private readonly struct AutoSelectRequest
         {
@@ -117,6 +118,15 @@ namespace NoodleHammer.PreviewForge.Editor
 
         static CustomPreviewAutoSelector()
         {
+            if (!EditorApplication.isPlayingOrWillChangePlaymode)
+                InitializeForEditMode();
+        }
+
+        internal static void InitializeForEditMode()
+        {
+            if (s_initialized)
+                return;
+
             Selection.selectionChanged -= ScheduleAutoSelect;
             PreviewSettings.SettingsChanged -= ScheduleAutoSelect;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
@@ -124,6 +134,14 @@ namespace NoodleHammer.PreviewForge.Editor
             Selection.selectionChanged += ScheduleAutoSelect;
             PreviewSettings.SettingsChanged += ScheduleAutoSelect;
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
+            s_initialized = true;
+
+            if (PreviewEditorTransitionGuard.IsUnsafeTransition())
+            {
+                ResetPendingAutoSelectState();
+                return;
+            }
+
             ScheduleAutoSelect();
         }
 
@@ -505,10 +523,18 @@ namespace NoodleHammer.PreviewForge.Editor
         private static void OnBeforeAssemblyReload()
         {
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+            ShutdownForPlayModeTransition();
+        }
+
+        internal static void ShutdownForPlayModeTransition()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             Selection.selectionChanged -= ScheduleAutoSelect;
             PreviewSettings.SettingsChanged -= ScheduleAutoSelect;
             ResetPendingAutoSelectState();
             LoggedAppliedSelectionKeys.Clear();
+            ParticlePrefabPreviewSession.ClearSessionStateCache();
+            s_initialized = false;
         }
 
         private static void ResetPendingAutoSelectState()

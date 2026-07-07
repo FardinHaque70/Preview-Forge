@@ -145,5 +145,10 @@ namespace NoodleHammer.PreviewForge.Editor
 		{
 			return EditorJsonUtility.ToJson(storage);
 		}
+
+		internal static void ShutdownForPlayModeTransition()
+		{
+			UnregisterCallbacks();
+		}
 	}
 }

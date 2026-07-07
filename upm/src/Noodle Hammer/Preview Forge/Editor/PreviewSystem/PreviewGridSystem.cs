@@ -189,6 +189,19 @@ namespace NoodleHammer.PreviewForge.Editor
 			AxisMarkerMeshCacheOrder.Clear();
 		}
 
+		internal static void ShutdownForPlayModeTransition()
+		{
+			ClearMeshCache();
+			if (s_gridMaterial != null)
+			{
+				Object.DestroyImmediate(s_gridMaterial);
+				s_gridMaterial = null;
+			}
+
+			s_previousMaterialColor = default;
+			s_hasPreviousMaterialColor = false;
+		}
+
 		private static PreviewGridProfile ClampProfile(PreviewGridProfile profile)
 		{
 			float halfSize = Mathf.Clamp(profile.HalfSize, PreviewSettings.MinSharedGridHalfSize, PreviewSettings.MaxSharedGridHalfSize);

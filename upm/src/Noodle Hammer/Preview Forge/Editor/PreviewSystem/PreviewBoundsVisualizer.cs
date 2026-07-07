@@ -306,6 +306,11 @@ namespace NoodleHammer.PreviewForge.Editor
             s_labelStyle = null;
         }
 
+        internal static void ShutdownForPlayModeTransition()
+        {
+            DisposeResources();
+        }
+
         private static void DestroyOwnedObject<T>(ref T value) where T : Object
         {
             if (value == null)

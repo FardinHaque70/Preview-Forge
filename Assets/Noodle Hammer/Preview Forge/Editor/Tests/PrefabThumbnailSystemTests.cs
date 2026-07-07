@@ -1,8 +1,13 @@
+using System;
+using System.Collections;
 using System.IO;
+using System.Reflection;
 using NUnit.Framework;
 using TMPro;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.UI;
+using Object = UnityEngine.Object;
 
 namespace NoodleHammer.PreviewForge.Editor.Tests
 {
@@ -913,6 +918,256 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
                 enablePersistentCache: true);
 
             Assert.That(changed, Is.Not.EqualTo(baseline));
+        }
+
+        [Test]
+        public void PreviewEditorTransitionGuard_UnsafeTransitionMatchesFlags()
+        {
+            Assert.That(PreviewEditorTransitionGuard.ComputeIsUnsafeTransitionForTests(false, false, false), Is.False);
+            Assert.That(PreviewEditorTransitionGuard.ComputeIsUnsafeTransitionForTests(true, false, false), Is.True);
+            Assert.That(PreviewEditorTransitionGuard.ComputeIsUnsafeTransitionForTests(false, true, false), Is.True);
+            Assert.That(PreviewEditorTransitionGuard.ComputeIsUnsafeTransitionForTests(false, false, true), Is.True);
+        }
+
+        [Test]
+        public void PreviewSettings_ShutdownClearsStaticSubscribers()
+        {
+            PreviewSettings.ShutdownForPlayModeTransition();
+
+            int notificationCount = 0;
+            Action handler = () => notificationCount++;
+
+            PreviewSettings.SettingsChanged += handler;
+            PreviewSettings.NotifyChanged();
+            Assert.That(notificationCount, Is.EqualTo(1));
+
+            PreviewSettings.ShutdownForPlayModeTransition();
+            PreviewSettings.NotifyChanged();
+            Assert.That(notificationCount, Is.EqualTo(1));
+
+            PreviewSettings.SettingsChanged += handler;
+            PreviewSettings.NotifyChanged();
+            Assert.That(notificationCount, Is.EqualTo(2));
+
+            PreviewSettings.ShutdownForPlayModeTransition();
+        }
+
+        [Test]
+        public void PrefabThumbnailSettings_ShutdownClearsStaticSubscribers()
+        {
+            PrefabThumbnailSettings.ShutdownForPlayModeTransition();
+
+            int notificationCount = 0;
+            Action handler = () => notificationCount++;
+
+            PrefabThumbnailSettings.SettingsChanged += handler;
+            PrefabThumbnailSettings.NotifyChanged();
+            Assert.That(notificationCount, Is.EqualTo(1));
+
+            PrefabThumbnailSettings.ShutdownForPlayModeTransition();
+            PrefabThumbnailSettings.NotifyChanged();
+            Assert.That(notificationCount, Is.EqualTo(1));
+
+            PrefabThumbnailSettings.SettingsChanged += handler;
+            PrefabThumbnailSettings.NotifyChanged();
+            Assert.That(notificationCount, Is.EqualTo(2));
+
+            PrefabThumbnailSettings.ShutdownForPlayModeTransition();
+        }
+
+        [Test]
+        public void PrefabThumbnailSettings_PersistentCacheIsAlwaysEnabled()
+        {
+            Assert.That(PrefabThumbnailSettings.EnablePersistentCache, Is.True);
+        }
+
+        [Test]
+        public void PreviewUpdateLoop_ShutdownClearsRegisteredCallbacks()
+        {
+            PreviewUpdateLoop.InitializeForEditMode();
+
+            bool isRegistered = false;
+            EditorApplication.CallbackFunction callback = () => { };
+            PreviewUpdateLoop.EnsureRegistered(ref isRegistered, callback);
+
+            Assert.That(PreviewUpdateLoop.GetRegisteredCallbackCountForTests(), Is.EqualTo(1));
+
+            PreviewUpdateLoop.ShutdownForPlayModeTransition();
+            Assert.That(PreviewUpdateLoop.GetRegisteredCallbackCountForTests(), Is.EqualTo(0));
+
+            PreviewUpdateLoop.InitializeForEditMode();
+            bool secondRegistration = false;
+            PreviewUpdateLoop.EnsureRegistered(ref secondRegistration, callback);
+            Assert.That(PreviewUpdateLoop.GetRegisteredCallbackCountForTests(), Is.EqualTo(1));
+            PreviewUpdateLoop.EnsureUnregistered(ref secondRegistration, callback);
+            PreviewUpdateLoop.ShutdownForPlayModeTransition();
+        }
+
+        [Test]
+        public void PreviewSessionShutdown_ClearsSharedSessionCaches()
+        {
+            SeedPrivateDictionaryEntry(typeof(ModelPrefabPreviewSession), "SessionStateByAssetPath");
+            SeedPrivateDictionaryEntry(typeof(ParticlePrefabPreviewSession), "SessionStateByAssetPath");
+            SeedPrivateDictionaryEntry(typeof(SpritePrefabPreviewSession), "SessionStateByAssetPath");
+
+            Assert.That(ModelPrefabPreviewSession.GetSessionStateCacheCountForTests(), Is.EqualTo(1));
+            Assert.That(ParticlePrefabPreviewSession.GetSessionStateCacheCountForTests(), Is.EqualTo(1));
+            Assert.That(SpritePrefabPreviewSession.GetSessionStateCacheCountForTests(), Is.EqualTo(1));
+
+            ModelPrefabPreviewSession.ShutdownForPlayModeTransition();
+            ParticlePrefabPreviewSession.ShutdownForPlayModeTransition();
+            SpritePrefabPreviewSession.ShutdownForPlayModeTransition();
+
+            Assert.That(ModelPrefabPreviewSession.GetSessionStateCacheCountForTests(), Is.EqualTo(0));
+            Assert.That(ParticlePrefabPreviewSession.GetSessionStateCacheCountForTests(), Is.EqualTo(0));
+            Assert.That(SpritePrefabPreviewSession.GetSessionStateCacheCountForTests(), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void PrefabThumbnailService_ShutdownClearsVolatileStateWithoutDeletingDiskCache()
+        {
+            string cacheDirectory = Path.Combine(Path.GetTempPath(), "PreviewForgeCacheTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(cacheDirectory);
+
+            try
+            {
+                PrefabThumbnailPersistentCache.SetCacheDirectoryOverrideForTests(cacheDirectory);
+                PrefabThumbnailService.ShutdownForPlayModeTransition();
+                PrefabThumbnailSettings.ShutdownForPlayModeTransition();
+                PrefabThumbnailService.InitializeForEditMode();
+
+                PrefabThumbnailRequest cacheRequest = new PrefabThumbnailRequest(
+                    "guid-cache",
+                    "Assets/Cache.prefab",
+                    PrefabThumbnailAssetKind.ParticlePrefab,
+                    PrefabThumbnailSurface.ProjectWindowGrid);
+                PrefabThumbnailRequest deferredRequest = new PrefabThumbnailRequest(
+                    "guid-deferred",
+                    "Assets/Deferred.prefab",
+                    PrefabThumbnailAssetKind.ParticlePrefab,
+                    PrefabThumbnailSurface.ProjectWindowList);
+                string dependencyToken = "dep";
+
+                Texture2D texture = CreateFilledTexture(4, 4, Color.white);
+                PrefabThumbnailPersistentCache.SaveTexture(cacheRequest, dependencyToken, texture);
+                string cacheFilePath = Path.Combine(
+                    cacheDirectory,
+                    PrefabThumbnailPersistentCache.BuildCacheKey(
+                        cacheRequest,
+                        dependencyToken,
+                        PrefabThumbnailSettings.GetPersistentSettingsToken()) + ".png");
+
+                PrefabThumbnailService.StoreCacheRecordForTests(cacheRequest, dependencyToken, texture);
+                PrefabThumbnailService.EnqueueForTests(cacheRequest, prioritize: true);
+                PrefabThumbnailService.EnqueuePersistentLoadForTests(deferredRequest, dependencyToken);
+                PrefabThumbnailService.MarkFailedRequestForTests(cacheRequest, dependencyToken);
+                PrefabThumbnailService.InitializeForEditMode();
+
+                Assert.That(File.Exists(cacheFilePath), Is.True);
+                Assert.That(PrefabThumbnailService.GetMemoryCacheEntryCountForTests(), Is.EqualTo(1));
+                Assert.That(PrefabThumbnailService.GetPendingPersistentLoadCountForTests(), Is.EqualTo(1));
+                Assert.That(PrefabThumbnailService.IsProjectWindowHookRegisteredForTests(), Is.True);
+                Assert.That(PrefabThumbnailService.IsEditorUpdateHookRegisteredForTests(), Is.True);
+
+                PrefabThumbnailService.ShutdownForPlayModeTransition();
+
+                PrefabThumbnailService.CacheStats cacheStats = PrefabThumbnailService.GetCacheStats();
+                Assert.That(PrefabThumbnailService.GetMemoryCacheEntryCountForTests(), Is.EqualTo(0));
+                Assert.That(PrefabThumbnailService.GetPendingPersistentLoadCountForTests(), Is.EqualTo(0));
+                Assert.That(PrefabThumbnailService.IsProjectWindowHookRegisteredForTests(), Is.False);
+                Assert.That(PrefabThumbnailService.IsEditorUpdateHookRegisteredForTests(), Is.False);
+                Assert.That(cacheStats.TotalEntries, Is.EqualTo(0));
+                Assert.That(cacheStats.FailedCount, Is.EqualTo(0));
+                Assert.That(cacheStats.QueueDepth, Is.EqualTo(0));
+                Assert.That(cacheStats.GeneratingCount, Is.EqualTo(0));
+                Assert.That(File.Exists(cacheFilePath), Is.True);
+            }
+            finally
+            {
+                PrefabThumbnailService.ShutdownForPlayModeTransition();
+                PrefabThumbnailPersistentCache.SetCacheDirectoryOverrideForTests(null);
+                PrefabThumbnailPersistentCache.ResetCachedDiskStatsForTests();
+                PrefabThumbnailSettings.ShutdownForPlayModeTransition();
+                if (Directory.Exists(cacheDirectory))
+                    Directory.Delete(cacheDirectory, true);
+            }
+        }
+
+        [Test]
+        public void PrefabThumbnailService_EnterPlayModeReadOnly_RestoresCachedThumbnailWithoutRendering()
+        {
+            string cacheDirectory = Path.Combine(Path.GetTempPath(), "PreviewForgePlayReadOnly_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(cacheDirectory);
+
+            try
+            {
+                PrefabThumbnailPersistentCache.SetCacheDirectoryOverrideForTests(cacheDirectory);
+                PrefabThumbnailService.ShutdownForPlayModeTransition();
+                PrefabThumbnailSettings.ShutdownForPlayModeTransition();
+                PrefabThumbnailService.InitializeForEditMode();
+
+                PrefabThumbnailRequest request = new PrefabThumbnailRequest(
+                    "guid-play-cache",
+                    "Assets/PlayCache.prefab",
+                    PrefabThumbnailAssetKind.ParticlePrefab,
+                    PrefabThumbnailSurface.ProjectWindowGrid);
+                string dependencyToken = "dep";
+                Texture2D texture = CreateFilledTexture(4, 4, Color.cyan);
+
+                PrefabThumbnailPersistentCache.SaveTexture(request, dependencyToken, texture);
+                PrefabThumbnailService.StoreCacheRecordForTests(request, dependencyToken, texture);
+                PrefabThumbnailService.EnqueueForTests(request, prioritize: true);
+
+                Assert.That(PrefabThumbnailService.IsProjectWindowHookRegisteredForTests(), Is.True);
+                Assert.That(PrefabThumbnailService.IsEditorUpdateHookRegisteredForTests(), Is.True);
+
+                PrefabThumbnailService.EnterPlayModeReadOnly();
+
+                Assert.That(PrefabThumbnailService.IsReadOnlyDuringPlayModeForTests(), Is.True);
+                Assert.That(PrefabThumbnailService.GetMemoryCacheEntryCountForTests(), Is.EqualTo(0));
+                Assert.That(PrefabThumbnailService.IsProjectWindowHookRegisteredForTests(), Is.True);
+                Assert.That(PrefabThumbnailService.IsEditorUpdateHookRegisteredForTests(), Is.False);
+                Assert.That(PrefabThumbnailService.GetPendingPersistentLoadCountForTests(), Is.EqualTo(0));
+                Assert.That(PrefabThumbnailService.TryRestoreFromPersistentCacheForTests(request, dependencyToken), Is.True);
+                Assert.That(PrefabThumbnailService.GetMemoryCacheEntryCountForTests(), Is.EqualTo(1));
+
+                PrefabThumbnailService.InitializeForEditMode();
+                Assert.That(PrefabThumbnailService.IsReadOnlyDuringPlayModeForTests(), Is.False);
+            }
+            finally
+            {
+                PrefabThumbnailService.ShutdownForPlayModeTransition();
+                PrefabThumbnailPersistentCache.SetCacheDirectoryOverrideForTests(null);
+                PrefabThumbnailPersistentCache.ResetCachedDiskStatsForTests();
+                PrefabThumbnailSettings.ShutdownForPlayModeTransition();
+                if (Directory.Exists(cacheDirectory))
+                    Directory.Delete(cacheDirectory, true);
+            }
+        }
+
+        private static Texture2D CreateFilledTexture(int width, int height, Color color)
+        {
+            Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            Color[] pixels = new Color[width * height];
+            for (int i = 0; i < pixels.Length; i++)
+                pixels[i] = color;
+
+            texture.SetPixels(pixels);
+            texture.Apply();
+            return texture;
+        }
+
+        private static void SeedPrivateDictionaryEntry(Type ownerType, string fieldName)
+        {
+            FieldInfo field = ownerType.GetField(fieldName, BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(field, Is.Not.Null, $"{ownerType.Name}.{fieldName} field was not found.");
+
+            IDictionary dictionary = field.GetValue(null) as IDictionary;
+            Assert.That(dictionary, Is.Not.Null, $"{ownerType.Name}.{fieldName} was not a dictionary.");
+            dictionary.Clear();
+
+            Type valueType = field.FieldType.GetGenericArguments()[1];
+            dictionary["test"] = Activator.CreateInstance(valueType);
         }
 
         private static GameObject CreateImageChild(Transform parent, string name, Vector2 size, Vector2 anchoredPosition)

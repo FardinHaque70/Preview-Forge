@@ -58,7 +58,7 @@ namespace NoodleHammer.PreviewForge.Editor
         public static int MaxRendersPerUpdate => Mathf.Max(1, Storage.maxRendersPerUpdate);
         public static float RenderBudgetMs => Mathf.Clamp(Storage.renderBudgetMs, 1f, 100f);
         public static int MemoryCacheMaxEntries => Mathf.Max(10, Storage.memoryCacheMaxEntries);
-        public static bool EnablePersistentCache => Storage.enablePersistentCache;
+	        public static bool EnablePersistentCache => true;
 
         public static int GetRenderSize(PrefabThumbnailSurface surface)
         {
@@ -120,8 +120,8 @@ namespace NoodleHammer.PreviewForge.Editor
                 storage.thumbnailFillTarget,
                 storage.maxRendersPerUpdate,
                 storage.renderBudgetMs,
-                storage.memoryCacheMaxEntries,
-                storage.enablePersistentCache);
+	                storage.memoryCacheMaxEntries,
+	                enablePersistentCache: true);
         }
 
         internal static string BuildParticleFramingSettingsFragment(bool enableTightFraming, float framingPercentile, float thumbnailFillTarget)
@@ -160,8 +160,8 @@ namespace NoodleHammer.PreviewForge.Editor
                 $"{backgroundColor.r:F4},{backgroundColor.g:F4},{backgroundColor.b:F4},{backgroundColor.a:F4}|" +
                 $"{Mathf.Clamp(boundsPadding, 0f, 1f):F4}|{Mathf.Clamp(cameraFov, 10f, 90f):F4}|{Mathf.Clamp(cameraYaw, -180f, 180f):F4}|{Mathf.Clamp(cameraPitch, -89f, 89f):F4}|" +
                 $"{Mathf.Clamp(scanMaxSeconds, 0.5f, 10f):F4}|{Mathf.Clamp(particleRenderTimeoutSeconds, 0.5f, 10f):F4}|{Mathf.Clamp(motionPadding, 0f, 3f):F4}|{Mathf.Clamp(motionRadius, 0.1f, 50f):F4}|{Mathf.Clamp(motionSpeed, 0.1f, 200f):F4}|" +
-                $"{BuildParticleFramingSettingsFragment(enableTightFraming, particleFramingPercentile, thumbnailFillTarget)}|" +
-                $"{Mathf.Max(1, maxRendersPerUpdate)}|{Mathf.Clamp(renderBudgetMs, 1f, 100f):F4}|{Mathf.Max(10, memoryCacheMaxEntries)}|{enablePersistentCache}|{SettingsTokenVersion}";
+	                $"{BuildParticleFramingSettingsFragment(enableTightFraming, particleFramingPercentile, thumbnailFillTarget)}|" +
+	                $"{Mathf.Max(1, maxRendersPerUpdate)}|{Mathf.Clamp(renderBudgetMs, 1f, 100f):F4}|{Mathf.Max(10, memoryCacheMaxEntries)}|true|{SettingsTokenVersion}";
             return Hash128.Compute(payload).ToString();
         }
 
@@ -169,6 +169,11 @@ namespace NoodleHammer.PreviewForge.Editor
         {
             SettingsChanged?.Invoke();
             EditorApplication.RepaintProjectWindow();
+        }
+
+        internal static void ShutdownForPlayModeTransition()
+        {
+            SettingsChanged = null;
         }
     }
 
@@ -324,20 +329,20 @@ namespace NoodleHammer.PreviewForge.Editor
             });
         }
 
-        private static void DrawPerformanceTab(SerializedObject serializedObject)
-        {
-            DrawSectionCard("Render Budget", () =>
-            {
-                DrawIntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.maxRendersPerUpdate)), "Max Renders Per Update", 1, 64);
+	        private static void DrawPerformanceTab(SerializedObject serializedObject)
+	        {
+	            DrawSectionCard("Render Budget", () =>
+	            {
+	                DrawIntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.maxRendersPerUpdate)), "Max Renders Per Update", 1, 64);
                 DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.renderBudgetMs)), "Render Budget (ms)", 1f, 100f);
             });
 
-            DrawSectionCard("Caching", () =>
-            {
-                DrawIntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.memoryCacheMaxEntries)), "Memory Cache Entries", 10, 1000);
-                DrawToggle(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.enablePersistentCache)), "Enable Persistent Cache", "Store rendered thumbnails under Library for faster reuse.");
-            });
-        }
+	            DrawSectionCard("Caching", () =>
+	            {
+	                DrawIntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.memoryCacheMaxEntries)), "Memory Cache Entries", 10, 1000);
+	                EditorGUILayout.HelpBox("Persistent cache is always enabled so Play mode can reuse already-generated thumbnails safely.", MessageType.None);
+	            });
+	        }
 
         private static void DrawBottomActionsPanel(PrefabThumbnailSettingsStorage storage)
         {

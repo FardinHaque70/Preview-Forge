@@ -126,8 +126,7 @@ namespace NoodleHammer.PreviewForge.Editor
                 renderBudgetMs = floatValue;
             if (ProjectSettingsAssetUtility.TryReadInt(settingsPath, nameof(memoryCacheMaxEntries), out intValue))
                 memoryCacheMaxEntries = intValue;
-            if (ProjectSettingsAssetUtility.TryReadBool(settingsPath, nameof(enablePersistentCache), out boolValue))
-                enablePersistentCache = boolValue;
+            enablePersistentCache = true;
         }
 
         internal static string GetSettingsPathForTests() => SettingsPath;

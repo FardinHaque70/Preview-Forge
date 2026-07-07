@@ -6,21 +6,40 @@ namespace NoodleHammer.PreviewForge.Editor
 	internal static class PreviewIntegrationController
 	{
 		private static bool s_applyRetryQueued;
+		private static bool s_initialized;
 
 		static PreviewIntegrationController()
 		{
+			if (!EditorApplication.isPlayingOrWillChangePlaymode)
+				InitializeForEditMode();
+		}
+
+		internal static void InitializeForEditMode()
+		{
+			if (s_initialized)
+				return;
+
 			AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
 			AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
 			PreviewSettings.SettingsChanged -= OnSettingsChanged;
 			PreviewSettings.SettingsChanged += OnSettingsChanged;
+			s_initialized = true;
 			ApplyBuiltInFallbackIfNeeded();
 		}
 
 		private static void OnBeforeAssemblyReload()
 		{
 			AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+			ShutdownForPlayModeTransition();
+		}
+
+		internal static void ShutdownForPlayModeTransition()
+		{
+			AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
 			PreviewSettings.SettingsChanged -= OnSettingsChanged;
 			PreviewHarmonyPatcher.Unpatch();
+			s_applyRetryQueued = false;
+			s_initialized = false;
 		}
 
 		private static void OnSettingsChanged()
@@ -59,6 +78,9 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		private static void RetryApplyBuiltInFallback()
 		{
+			if (!s_initialized)
+				return;
+
 			s_applyRetryQueued = false;
 			ApplyBuiltInFallbackIfNeeded();
 		}

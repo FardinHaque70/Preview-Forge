@@ -206,6 +206,12 @@ namespace NoodleHammer.PreviewForge.Editor
 			SettingsChanged?.Invoke();
 		}
 
+		internal static void ShutdownForPlayModeTransition()
+		{
+			SettingsChanged = null;
+			PreviewSkyboxAssets.ShutdownForPlayModeTransition();
+		}
+
 		}
 
 	internal static class PreviewSettingsProvider
@@ -828,6 +834,11 @@ namespace NoodleHammer.PreviewForge.Editor
 
 			s_generatedSkyboxSourceCubemapId = 0;
 			PreviewMatcapAssets.DisposeGeneratedMaterialCache();
+		}
+
+		internal static void ShutdownForPlayModeTransition()
+		{
+			DisposeGeneratedMaterials();
 		}
 	}
 

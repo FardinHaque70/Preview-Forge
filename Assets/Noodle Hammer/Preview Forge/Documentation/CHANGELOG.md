@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented in this file.
 
+## [1.1.52] - 2026-07-07
+
+- Add a fast-enter-play-mode coordinator that shuts down preview hooks, session caches, generated materials, and settings subscribers cleanly during Edit-to-Play transitions so Preview Forge behaves safely when domain reload is skipped.
+- Keep prefab thumbnails available during Play mode through a read-only persistent-cache path, and make the persistent thumbnail cache mandatory so previously rendered previews can be restored without new editor rendering work.
+- Add mirrored EditMode coverage for preview transition guards, static event cleanup, cache shutdown behavior, and Play-mode thumbnail restoration.
+
 ## [1.1.51] - 2026-07-07
 
 - Re-author the bundled hidden model-preview shaders with explicit Built-in, URP, and HDRP SubShader coverage so Unity's SRP material validator no longer flags the shipped preview visual modes.

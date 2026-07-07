@@ -517,6 +517,11 @@ namespace NoodleHammer.PreviewForge.Editor
             DestroyOwnedObject(ref s_unitCircleWireMesh);
         }
 
+        internal static void ShutdownForPlayModeTransition()
+        {
+            DisposeResources();
+        }
+
         private static Material CreateColliderOverlayMaterial(int renderQueue, Color color)
         {
             var material = new Material(Shader.Find("Hidden/Internal-Colored"))

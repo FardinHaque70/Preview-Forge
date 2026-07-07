@@ -50,18 +50,22 @@ namespace NoodleHammer.PreviewForge.Editor
 			private static readonly HashSet<PrefabThumbnailRequest> PendingPersistentLoadSet = new();
 			private static readonly HashSet<string> KnownPersistentCacheMisses = new(StringComparer.Ordinal);
 
-			private const int SupportLookupMaxPerUpdate = 24;
-			private const double SupportLookupBudgetMs = 2.0;
-			private const int PersistentLoadMaxPerUpdate = 4;
-			private const double PersistentLoadBudgetMs = 2.0;
-			private const int StaleRequestFrameAge = 90;
-			private static bool ProjectWindowHookRegistered;
-			private static bool EditorUpdateHookRegistered;
+				private const int SupportLookupMaxPerUpdate = 24;
+				private const double SupportLookupBudgetMs = 2.0;
+				private const int PersistentLoadMaxPerUpdate = 4;
+				private const double PersistentLoadBudgetMs = 2.0;
+				private const int StaleRequestFrameAge = 90;
+				private static bool ProjectWindowHookRegistered;
+				private static bool EditorUpdateHookRegistered;
+				private static bool s_initialized;
+				private static bool s_readOnlyDuringPlayMode;
 
 			static PrefabThumbnailService()
 			{
-				PrefabThumbnailSettings.SettingsChanged += HandleSettingsChanged;
-				RefreshRuntimeHooks();
+				if (!EditorApplication.isPlayingOrWillChangePlaymode)
+					InitializeForEditMode();
+				else if (EditorApplication.isPlaying)
+					InitializeForPlayModeReadOnly();
 			}
 
 		public struct CacheStats
@@ -127,31 +131,9 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		public static void ClearMemoryCache()
 		{
-			foreach (PrefabThumbnailRecord record in Cache.Values)
-			{
-				if (record?.Texture != null)
-					UnityEngine.Object.DestroyImmediate(record.Texture);
-			}
-
-			Cache.Clear();
-			CacheLru.Clear();
-			CacheLruNodes.Clear();
-			PriorityRenderQueue.Clear();
-			RenderQueue.Clear();
-			PriorityQueued.Clear();
-			Queued.Clear();
-			RequestLastSeenFrame.Clear();
-			FailedDependencyByRequest.Clear();
-			SupportCache.Clear();
-			KnownNonPrefabGuids.Clear();
-				PendingSupportLookupQueue.Clear();
-				PendingSupportLookupSet.Clear();
-				PendingPersistentLoadQueue.Clear();
-				PendingPersistentLoadSet.Clear();
-				KnownPersistentCacheMisses.Clear();
-				ResetCacheStatsSnapshot();
-				RefreshRuntimeHooks();
-				EditorApplication.RepaintProjectWindow();
+			ClearVolatileState();
+			RefreshRuntimeHooks();
+			EditorApplication.RepaintProjectWindow();
 		}
 
 		internal static void InvalidateSupportCacheForPath(string assetPath)
@@ -408,8 +390,16 @@ namespace NoodleHammer.PreviewForge.Editor
 			if (!PrefabThumbnailSettings.Enabled)
 				return;
 
-			if (!TryGetSupportedPrefabInfo(guid, out string assetPath, out string dependencyToken, out PrefabThumbnailAssetKind assetKind, allowSynchronousResolve: false))
-				return;
+				bool isReadOnlyDuringPlayMode = s_readOnlyDuringPlayMode;
+				if (!TryGetSupportedPrefabInfo(
+					    guid,
+					    out string assetPath,
+					    out string dependencyToken,
+					    out PrefabThumbnailAssetKind assetKind,
+					    allowSynchronousResolve: isReadOnlyDuringPlayMode))
+				{
+					return;
+				}
 
 			if (PrefabThumbnailProjectWindowUi.ShouldSkipObjectSelectorContext())
 				return;
@@ -424,15 +414,20 @@ namespace NoodleHammer.PreviewForge.Editor
 
 			PrefabThumbnailRequest request = new PrefabThumbnailRequest(guid, assetPath, assetKind, surface);
 			MarkRequestSeen(request);
-			if (TryGetValidRecord(request, dependencyToken, out PrefabThumbnailRecord record, allowDeferredPersistentLoad: true))
-			{
-				DrawRecord(contentRect, record.Texture);
-				DrawBadge(contentRect, record.AssetKind, surface);
-				return;
-			}
+				if (TryGetValidRecord(request, dependencyToken, out PrefabThumbnailRecord record, allowDeferredPersistentLoad: !isReadOnlyDuringPlayMode))
+				{
+					DrawRecord(contentRect, record.Texture);
+					DrawBadge(contentRect, record.AssetKind, surface);
+					return;
+				}
 
-			if (IsThumbnailWorkSuspended())
-				return;
+				if (isReadOnlyDuringPlayMode)
+				{
+					return;
+				}
+
+				if (IsThumbnailWorkSuspended())
+					return;
 
 			DrawLoadingPlaceholder(contentRect);
 
@@ -869,18 +864,18 @@ namespace NoodleHammer.PreviewForge.Editor
 				return false;
 			}
 
-			if (PrefabThumbnailPrefabHealthProbe.HasMissingScriptsAtPath(assetPath))
-			{
+				if (PrefabThumbnailPrefabHealthProbe.HasMissingScriptsAtPath(assetPath))
+				{
 				entry = new SupportCacheEntry
 				{
 					AssetPath = assetPath,
 					DependencyToken = string.Empty,
 					SupportInfo = PrefabThumbnailSupportInfo.Unsupported,
 					Renderer = null,
-				};
-				SupportCache[guid] = entry;
-				return true;
-			}
+					};
+					SupportCache[guid] = entry;
+					return true;
+				}
 
 			GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
 			IPrefabThumbnailRenderer renderer = PrefabThumbnailRendererRegistry.FindBestRenderer(prefab, guid, assetPath, out PrefabThumbnailSupportInfo supportInfo);
@@ -894,9 +889,9 @@ namespace NoodleHammer.PreviewForge.Editor
 				Renderer = renderer,
 			};
 
-			SupportCache[guid] = entry;
-			return true;
-		}
+				SupportCache[guid] = entry;
+				return true;
+			}
 
 		private static bool TryGetRendererForRequest(PrefabThumbnailRequest request, out IPrefabThumbnailRenderer renderer)
 		{
@@ -939,15 +934,15 @@ namespace NoodleHammer.PreviewForge.Editor
 			}
 		}
 
-		private static bool TryGetValidRecord(PrefabThumbnailRequest request, string dependencyToken, out PrefabThumbnailRecord record, bool allowDeferredPersistentLoad)
-		{
-			if (Cache.TryGetValue(request, out record))
+			private static bool TryGetValidRecord(PrefabThumbnailRequest request, string dependencyToken, out PrefabThumbnailRecord record, bool allowDeferredPersistentLoad)
 			{
-				if (record != null && record.IsValid && record.DependencyToken == dependencyToken)
+				if (Cache.TryGetValue(request, out record))
 				{
-					TouchLru(request);
-					return true;
-				}
+					if (record != null && record.IsValid && record.DependencyToken == dependencyToken)
+					{
+						TouchLru(request);
+						return true;
+					}
 
 				RemoveCacheEntry(request);
 			}
@@ -955,10 +950,10 @@ namespace NoodleHammer.PreviewForge.Editor
 			if (!PrefabThumbnailSettings.EnablePersistentCache)
 				return false;
 
-			string settingsToken = PrefabThumbnailSettings.GetPersistentSettingsToken();
-			string cacheKey = PrefabThumbnailPersistentCache.BuildCacheKey(request, dependencyToken, settingsToken);
-			if (KnownPersistentCacheMisses.Contains(cacheKey))
-				return false;
+				string settingsToken = PrefabThumbnailSettings.GetPersistentSettingsToken();
+				string cacheKey = PrefabThumbnailPersistentCache.BuildCacheKey(request, dependencyToken, settingsToken);
+				if (KnownPersistentCacheMisses.Contains(cacheKey))
+					return false;
 
 			if (allowDeferredPersistentLoad)
 			{
@@ -966,17 +961,17 @@ namespace NoodleHammer.PreviewForge.Editor
 				return false;
 			}
 
-			if (!PrefabThumbnailPersistentCache.TryLoadTexture(request, dependencyToken, out Texture2D cachedTexture))
-			{
-				KnownPersistentCacheMisses.Add(cacheKey);
-				return false;
-			}
+				if (!PrefabThumbnailPersistentCache.TryLoadTexture(request, dependencyToken, out Texture2D cachedTexture))
+				{
+					KnownPersistentCacheMisses.Add(cacheKey);
+					return false;
+				}
 
-			StoreCacheRecord(request, dependencyToken, cachedTexture, persistToDisk: false);
-			KnownPersistentCacheMisses.Remove(cacheKey);
-			record = Cache[request];
-			return true;
-		}
+				StoreCacheRecord(request, dependencyToken, cachedTexture, persistToDisk: false);
+				KnownPersistentCacheMisses.Remove(cacheKey);
+				record = Cache[request];
+				return true;
+			}
 
 		private static bool IsKnownFailed(PrefabThumbnailRequest request, string dependencyToken)
 		{
@@ -1237,6 +1232,49 @@ namespace NoodleHammer.PreviewForge.Editor
 			RefreshRuntimeHooks();
 		}
 
+			internal static void InitializeForEditMode()
+			{
+				PrefabThumbnailSettings.SettingsChanged -= HandleSettingsChanged;
+				PrefabThumbnailSettings.SettingsChanged += HandleSettingsChanged;
+				s_initialized = true;
+				s_readOnlyDuringPlayMode = false;
+				RefreshRuntimeHooks();
+			}
+
+			internal static void InitializeForPlayModeReadOnly()
+			{
+				s_initialized = true;
+				PrefabThumbnailSettings.SettingsChanged -= HandleSettingsChanged;
+				s_readOnlyDuringPlayMode = true;
+				RefreshRuntimeHooks();
+			}
+
+		internal static void EnterPlayModeReadOnly()
+		{
+				if (!s_initialized)
+				{
+					InitializeForPlayModeReadOnly();
+					ClearPlayModeTransientState();
+					EditorApplication.RepaintProjectWindow();
+					return;
+				}
+
+				PrefabThumbnailSettings.SettingsChanged -= HandleSettingsChanged;
+				s_readOnlyDuringPlayMode = true;
+				ClearPlayModeTransientState();
+				RefreshRuntimeHooks();
+				EditorApplication.RepaintProjectWindow();
+			}
+
+			internal static void ShutdownForPlayModeTransition()
+			{
+				PrefabThumbnailSettings.SettingsChanged -= HandleSettingsChanged;
+				s_readOnlyDuringPlayMode = false;
+				UnregisterRuntimeHooks();
+				ClearVolatileState();
+				s_initialized = false;
+			}
+
 		private static void MarkRequestSeen(PrefabThumbnailRequest request)
 		{
 			RequestLastSeenFrame[request] = Time.frameCount;
@@ -1324,6 +1362,38 @@ namespace NoodleHammer.PreviewForge.Editor
 		internal static int GetPendingPersistentLoadCountForTests()
 		{
 			return PendingPersistentLoadQueue.Count;
+		}
+
+		internal static bool IsReadOnlyDuringPlayModeForTests()
+		{
+			return s_readOnlyDuringPlayMode;
+		}
+
+		internal static int GetMemoryCacheEntryCountForTests()
+		{
+			return Cache.Count;
+		}
+
+		internal static bool IsProjectWindowHookRegisteredForTests()
+		{
+			return ProjectWindowHookRegistered;
+		}
+
+		internal static bool IsEditorUpdateHookRegisteredForTests()
+		{
+			return EditorUpdateHookRegistered;
+		}
+
+		internal static void EnqueuePersistentLoadForTests(PrefabThumbnailRequest request, string dependencyToken)
+		{
+			string settingsToken = PrefabThumbnailSettings.GetPersistentSettingsToken();
+			string cacheKey = PrefabThumbnailPersistentCache.BuildCacheKey(request, dependencyToken, settingsToken);
+			EnqueuePersistentLoad(request, dependencyToken, cacheKey);
+		}
+
+		internal static bool TryRestoreFromPersistentCacheForTests(PrefabThumbnailRequest request, string dependencyToken)
+		{
+			return TryGetValidRecord(request, dependencyToken, out _, allowDeferredPersistentLoad: false);
 		}
 
 		internal static void MarkFailedRequestForTests(PrefabThumbnailRequest request, string dependencyToken)
@@ -1448,27 +1518,92 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		private static void RefreshRuntimeHooks()
 		{
-			bool shouldProjectWindowHookBeActive = ShouldProjectWindowHookBeActive();
-			if (shouldProjectWindowHookBeActive != ProjectWindowHookRegistered)
+			if (!s_initialized)
 			{
-				if (shouldProjectWindowHookBeActive)
-					EditorApplication.projectWindowItemOnGUI += OnProjectWindowItemGui;
-				else
-					EditorApplication.projectWindowItemOnGUI -= OnProjectWindowItemGui;
-
-				ProjectWindowHookRegistered = shouldProjectWindowHookBeActive;
+				UnregisterRuntimeHooks();
+				return;
 			}
 
-			bool shouldEditorUpdateHookBeActive = HasPendingEditorWork();
+			bool shouldProjectWindowHookBeActive = ShouldProjectWindowHookBeActive();
+				if (shouldProjectWindowHookBeActive != ProjectWindowHookRegistered)
+				{
+					if (shouldProjectWindowHookBeActive)
+						EditorApplication.projectWindowItemOnGUI += OnProjectWindowItemGui;
+					else
+					EditorApplication.projectWindowItemOnGUI -= OnProjectWindowItemGui;
+
+					ProjectWindowHookRegistered = shouldProjectWindowHookBeActive;
+				}
+
+			bool shouldEditorUpdateHookBeActive = !s_readOnlyDuringPlayMode && HasPendingEditorWork();
 			if (shouldEditorUpdateHookBeActive == EditorUpdateHookRegistered)
 				return;
 
-			if (shouldEditorUpdateHookBeActive)
-				EditorApplication.update += OnEditorUpdate;
-			else
-				EditorApplication.update -= OnEditorUpdate;
+				if (shouldEditorUpdateHookBeActive)
+					EditorApplication.update += OnEditorUpdate;
+				else
+					EditorApplication.update -= OnEditorUpdate;
 
-			EditorUpdateHookRegistered = shouldEditorUpdateHookBeActive;
+				EditorUpdateHookRegistered = shouldEditorUpdateHookBeActive;
+			}
+
+		private static void UnregisterRuntimeHooks()
+		{
+			if (ProjectWindowHookRegistered)
+			{
+				EditorApplication.projectWindowItemOnGUI -= OnProjectWindowItemGui;
+				ProjectWindowHookRegistered = false;
+			}
+
+			if (EditorUpdateHookRegistered)
+			{
+				EditorApplication.update -= OnEditorUpdate;
+				EditorUpdateHookRegistered = false;
+			}
+		}
+
+		private static void ClearVolatileState()
+		{
+			ClearInMemoryThumbnailCache();
+			SupportCache.Clear();
+			KnownNonPrefabGuids.Clear();
+			ClearTransientWorkState();
+		}
+
+		private static void ClearPlayModeTransientState()
+		{
+			ClearInMemoryThumbnailCache();
+			ClearTransientWorkState();
+		}
+
+		private static void ClearInMemoryThumbnailCache()
+		{
+			foreach (PrefabThumbnailRecord record in Cache.Values)
+			{
+				if (record?.Texture != null)
+					UnityEngine.Object.DestroyImmediate(record.Texture);
+			}
+
+			Cache.Clear();
+			CacheLru.Clear();
+			CacheLruNodes.Clear();
+		}
+
+			private static void ClearTransientWorkState()
+			{
+				PriorityRenderQueue.Clear();
+				RenderQueue.Clear();
+			PriorityQueued.Clear();
+			Queued.Clear();
+			RequestLastSeenFrame.Clear();
+			FailedDependencyByRequest.Clear();
+			PendingSupportLookupQueue.Clear();
+			PendingSupportLookupSet.Clear();
+			PendingPersistentLoadQueue.Clear();
+				PendingPersistentLoadSet.Clear();
+				KnownPersistentCacheMisses.Clear();
+				ResetCacheStatsSnapshot();
+			}
+
 		}
 	}
-}

@@ -7,11 +7,21 @@ namespace NoodleHammer.PreviewForge.Editor
     internal static class PreviewUpdateLoop
     {
         private static readonly HashSet<EditorApplication.CallbackFunction> RegisteredCallbacks = new();
+        private static bool s_initialized;
 
         static PreviewUpdateLoop()
         {
+            InitializeForEditMode();
+        }
+
+        internal static void InitializeForEditMode()
+        {
+            if (s_initialized)
+                return;
+
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
+            s_initialized = true;
         }
 
         internal static void EnsureRegistered(ref bool isRegistered, EditorApplication.CallbackFunction updateAction)
@@ -38,6 +48,12 @@ namespace NoodleHammer.PreviewForge.Editor
         private static void OnBeforeAssemblyReload()
         {
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+            ShutdownForPlayModeTransition();
+            s_initialized = false;
+        }
+
+        internal static void ShutdownForPlayModeTransition()
+        {
             if (RegisteredCallbacks.Count == 0)
                 return;
 
@@ -45,6 +61,11 @@ namespace NoodleHammer.PreviewForge.Editor
                 EditorApplication.update -= callback;
 
             RegisteredCallbacks.Clear();
+        }
+
+        internal static int GetRegisteredCallbackCountForTests()
+        {
+            return RegisteredCallbacks.Count;
         }
     }
 }

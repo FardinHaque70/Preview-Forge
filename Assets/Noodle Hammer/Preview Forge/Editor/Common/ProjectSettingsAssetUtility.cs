@@ -198,6 +198,7 @@ namespace NoodleHammer.PreviewForge.Editor
 				return;
 
 			s_persistScheduled = true;
+			EditorApplication.delayCall -= PersistPendingAssets;
 			EditorApplication.delayCall += PersistPendingAssets;
 		}
 
@@ -332,6 +333,23 @@ namespace NoodleHammer.PreviewForge.Editor
 
 			value = raw.Substring(valueStart, valueEnd - valueStart).Trim();
 			return true;
+		}
+
+		internal static void ShutdownForPlayModeTransition()
+		{
+			EditorApplication.delayCall -= PersistPendingAssets;
+			s_persistScheduled = false;
+
+			foreach (PendingSettingsAsset pendingAsset in PendingAssetsByKey.Values)
+			{
+				if (pendingAsset?.Asset == null || EditorUtility.IsPersistent(pendingAsset.Asset))
+					continue;
+
+				UnityEngine.Object.DestroyImmediate(pendingAsset.Asset);
+			}
+
+			PendingAssetsByKey.Clear();
+			PendingAssetsByInstanceId.Clear();
 		}
 	}
 }
