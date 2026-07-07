@@ -915,6 +915,26 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
             Assert.That(changed, Is.Not.EqualTo(baseline));
         }
 
+        [Test]
+        public void PreviewSkyboxMaterial_UsesBuiltInSkyboxShader()
+        {
+            Material material = PreviewInstallLayout.LoadFirstAssetAtRelativePath<Material>("Editor/Common/PreviewAssets/Skybox/PreviewSkybox.mat");
+
+            Assert.That(material, Is.Not.Null);
+            Assert.That(material.shader, Is.Not.Null);
+            Assert.That(material.shader.name, Is.EqualTo("Skybox/Cubemap"));
+        }
+
+        [Test]
+        public void VisualModeMaterials_ResolveExpectedHiddenShaders()
+        {
+            AssertVisualModeShader("PrefabPreviewNormals.mat", "Hidden/PrefabPreview/Normals");
+            AssertVisualModeShader("PrefabPreviewUvChecker.mat", "Hidden/PrefabPreview/UvChecker");
+            AssertVisualModeShader("PrefabPreviewVertexColor.mat", "Hidden/PrefabPreview/VertexColor");
+            AssertVisualModeShader("PrefabPreviewOverdraw.mat", "Hidden/PrefabPreview/Overdraw");
+            AssertVisualModeShader("PrefabPreviewMatcap.mat", "Hidden/PrefabPreview/Matcap");
+        }
+
         private static GameObject CreateImageChild(Transform parent, string name, Vector2 size, Vector2 anchoredPosition)
         {
             GameObject gameObject = new GameObject(name, typeof(RectTransform), typeof(Image));
@@ -926,6 +946,16 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
             rectTransform.sizeDelta = size;
             rectTransform.anchoredPosition = anchoredPosition;
             return gameObject;
+        }
+
+        private static void AssertVisualModeShader(string materialFileName, string expectedShaderName)
+        {
+            Material material = PreviewInstallLayout.LoadFirstAssetAtRelativePath<Material>("Editor/Common/PreviewAssets/VisualModes/" + materialFileName);
+
+            Assert.That(material, Is.Not.Null, $"Missing visual-mode material asset: {materialFileName}");
+            Assert.That(material.shader, Is.Not.Null, $"Visual-mode material has no shader: {materialFileName}");
+            Assert.That(material.shader.name, Is.EqualTo(expectedShaderName), $"Unexpected shader for {materialFileName}");
+            Assert.That(Shader.Find(expectedShaderName), Is.Not.Null, $"Shader.Find failed for {expectedShaderName}");
         }
     }
 }

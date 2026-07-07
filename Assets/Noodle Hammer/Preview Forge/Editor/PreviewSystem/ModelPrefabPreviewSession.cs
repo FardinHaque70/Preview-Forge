@@ -60,6 +60,10 @@ namespace NoodleHammer.PreviewForge.Editor
 		private const string UvCheckerMaterialPath = "PrefabPreviewUvChecker.mat";
 		private const string VertexColorMaterialPath = "PrefabPreviewVertexColor.mat";
 		private const string OverdrawMaterialPath = "PrefabPreviewOverdraw.mat";
+		private const string NormalsShaderName = "Hidden/PrefabPreview/Normals";
+		private const string UvCheckerShaderName = "Hidden/PrefabPreview/UvChecker";
+		private const string VertexColorShaderName = "Hidden/PrefabPreview/VertexColor";
+		private const string OverdrawShaderName = "Hidden/PrefabPreview/Overdraw";
 
 		private static Mesh s_pivotCrossMesh;
 		private static Mesh s_axesMesh;
@@ -1662,6 +1666,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			DestroyOwnedObject(ref s_solidLineMaterial);
 			DestroyOwnedObject(ref s_pivotCrossMesh);
 			DestroyOwnedObject(ref s_axesMesh);
+			ReleaseVisualModeMaterials();
 		}
 
 		private bool DrawGrid()
@@ -1950,13 +1955,14 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		private static void EnsureVisualModeMaterials()
 		{
-			s_normalsMaterial ??= LoadVisualModeMaterial(NormalsMaterialPath);
-			s_uvCheckerMaterial ??= LoadVisualModeMaterial(UvCheckerMaterialPath);
-			s_vertexColorMaterial ??= LoadVisualModeMaterial(VertexColorMaterialPath);
-			s_overdrawMaterial ??= LoadVisualModeMaterial(OverdrawMaterialPath);
+			EnsureOverlayResourceCleanupCallbacks();
+			s_normalsMaterial ??= LoadVisualModeMaterial(NormalsMaterialPath, NormalsShaderName, "PrefabPreviewNormals");
+			s_uvCheckerMaterial ??= LoadVisualModeMaterial(UvCheckerMaterialPath, UvCheckerShaderName, "PrefabPreviewUvChecker");
+			s_vertexColorMaterial ??= LoadVisualModeMaterial(VertexColorMaterialPath, VertexColorShaderName, "PrefabPreviewVertexColor");
+			s_overdrawMaterial ??= LoadVisualModeMaterial(OverdrawMaterialPath, OverdrawShaderName, "PrefabPreviewOverdraw");
 		}
 
-		private static Material LoadVisualModeMaterial(string fileName)
+		private static Material LoadVisualModeMaterial(string fileName, string shaderName, string materialName)
 		{
 			string[] candidatePaths = PreviewInstallLayout.BuildAssetPaths("Editor/Common/PreviewAssets/VisualModes/" + fileName);
 			for (int i = 0; i < candidatePaths.Length; i++)
@@ -1966,7 +1972,38 @@ namespace NoodleHammer.PreviewForge.Editor
 					return loaded;
 			}
 
-			return null;
+			Shader shader = Shader.Find(shaderName);
+			if (shader == null)
+				return null;
+
+			return new Material(shader)
+			{
+				name = materialName + " (Generated)",
+				hideFlags = HideFlags.HideAndDontSave,
+			};
+		}
+
+		private static void ReleaseVisualModeMaterials()
+		{
+			ReleaseGeneratedMaterial(ref s_normalsMaterial);
+			ReleaseGeneratedMaterial(ref s_uvCheckerMaterial);
+			ReleaseGeneratedMaterial(ref s_vertexColorMaterial);
+			ReleaseGeneratedMaterial(ref s_overdrawMaterial);
+		}
+
+		private static void ReleaseGeneratedMaterial(ref Material material)
+		{
+			if (material == null)
+				return;
+
+			if (EditorUtility.IsPersistent(material))
+			{
+				material = null;
+				return;
+			}
+
+			UnityEngine.Object.DestroyImmediate(material);
+			material = null;
 		}
 	}
 }

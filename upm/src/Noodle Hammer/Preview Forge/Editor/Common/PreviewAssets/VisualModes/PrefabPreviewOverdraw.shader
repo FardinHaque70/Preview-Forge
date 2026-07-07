@@ -1,5 +1,65 @@
 Shader "Hidden/PrefabPreview/Overdraw"
 {
+    HLSLINCLUDE
+    #include "UnityCG.cginc"
+
+    struct Attributes
+    {
+        float4 vertex : POSITION;
+    };
+
+    struct Varyings
+    {
+        float4 positionCS : SV_POSITION;
+    };
+
+    Varyings Vert(Attributes input)
+    {
+        Varyings output;
+        output.positionCS = UnityObjectToClipPos(input.vertex);
+        return output;
+    }
+
+    half4 Frag(Varyings input) : SV_Target
+    {
+        return half4(0.1h, 0.04h, 0.02h, 0.0h);
+    }
+    ENDHLSL
+
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Transparent" "Queue"="Transparent" }
+        Pass
+        {
+            Blend One One
+            ZWrite Off
+            ZTest Always
+            Cull Off
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            ENDHLSL
+        }
+    }
+
+    SubShader
+    {
+        Tags { "RenderPipeline"="HDRenderPipeline" "RenderType"="Transparent" "Queue"="Transparent" }
+        Pass
+        {
+            Blend One One
+            ZWrite Off
+            ZTest Always
+            Cull Off
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            ENDHLSL
+        }
+    }
+
     SubShader
     {
         Tags { "RenderType"="Transparent" "Queue"="Transparent" }
@@ -9,33 +69,13 @@ Shader "Hidden/PrefabPreview/Overdraw"
             ZWrite Off
             ZTest Always
             Cull Off
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #include "UnityCG.cginc"
-
-            struct appdata
-            {
-                float4 vertex : POSITION;
-            };
-
-            struct v2f
-            {
-                float4 pos : SV_POSITION;
-            };
-
-            v2f vert(appdata v)
-            {
-                v2f o;
-                o.pos = UnityObjectToClipPos(v.vertex);
-                return o;
-            }
-
-            fixed4 frag(v2f i) : SV_Target
-            {
-                return fixed4(0.1, 0.04, 0.02, 0.0);
-            }
-            ENDCG
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            ENDHLSL
         }
     }
+
+    Fallback Off
 }

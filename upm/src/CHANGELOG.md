@@ -2,6 +2,11 @@
 
 All notable changes to this package are documented in this file.
 
+## [1.1.51] - 2026-07-07
+
+- Re-author the bundled hidden model-preview shaders with explicit Built-in, URP, and HDRP SubShader coverage so Unity's SRP material validator no longer flags the shipped preview visual modes.
+- Switch the default preview skybox material to Unity's built-in cubemap skybox shader and add generated fallback material creation when preview assets are missing.
+
 ## [1.1.50] - 2026-07-03
 
 - Assign a unique GUID to the bundled `0Harmony.dll` metadata so Unity no longer ignores Preview Forge's immutable package asset when another package ships a conflicting GUID.

@@ -727,8 +727,10 @@ namespace NoodleHammer.PreviewForge.Editor
 		private const string DefaultSkyboxGuid = "83fb20c8d36eb4afe9b376da509dc0d6";
 		private const string DefaultReflectionGuid = "e628e60fedd134eae92c45e351f5f566";
 		private const string DefaultSkyboxMaterialPath = SkyboxFolderPath + "/PreviewSkybox.mat";
+		private static readonly int SkyboxTextureId = Shader.PropertyToID("_Tex");
 		private static Material s_generatedSkyboxMaterial;
 		private static ulong s_generatedSkyboxSourceCubemapId;
+		private static bool s_generatedMaterialCleanupRegistered;
 
 		internal static Cubemap GetDefaultSkyboxCubemap()
 		{
@@ -775,24 +777,57 @@ namespace NoodleHammer.PreviewForge.Editor
 			if (s_generatedSkyboxMaterial != null)
 				UnityEngine.Object.DestroyImmediate(s_generatedSkyboxMaterial);
 
-			if (defaultMaterial != null)
-			{
-				s_generatedSkyboxMaterial = new Material(defaultMaterial);
-			}
-			else
-			{
-				Shader shader = Shader.Find("Skybox/Cubemap");
-				if (shader == null)
-					return null;
-
-				s_generatedSkyboxMaterial = new Material(shader);
-			}
+			EnsureGeneratedMaterialCleanupCallbacks();
+			s_generatedSkyboxMaterial = CreateGeneratedSkyboxMaterial(defaultMaterial);
+			if (s_generatedSkyboxMaterial == null)
+				return null;
 
 			s_generatedSkyboxMaterial.name = "PreviewSkybox (Generated)";
 			s_generatedSkyboxMaterial.hideFlags = HideFlags.HideAndDontSave;
-			s_generatedSkyboxMaterial.SetTexture("_Tex", resolvedCubemap);
+			s_generatedSkyboxMaterial.SetTexture(SkyboxTextureId, resolvedCubemap);
 			s_generatedSkyboxSourceCubemapId = sourceCubemapId;
 			return s_generatedSkyboxMaterial;
+		}
+
+		private static Material CreateGeneratedSkyboxMaterial(Material defaultMaterial)
+		{
+			if (defaultMaterial != null)
+				return new Material(defaultMaterial);
+
+			Shader shader = Shader.Find("Skybox/Cubemap");
+			if (shader == null)
+				return null;
+
+			return new Material(shader);
+		}
+
+		internal static void EnsureGeneratedMaterialCleanupCallbacks()
+		{
+			if (s_generatedMaterialCleanupRegistered)
+				return;
+
+			s_generatedMaterialCleanupRegistered = true;
+			AssemblyReloadEvents.beforeAssemblyReload += DisposeGeneratedMaterials;
+			EditorApplication.quitting += DisposeGeneratedMaterials;
+		}
+
+		private static void DisposeGeneratedMaterials()
+		{
+			if (s_generatedMaterialCleanupRegistered)
+			{
+				AssemblyReloadEvents.beforeAssemblyReload -= DisposeGeneratedMaterials;
+				EditorApplication.quitting -= DisposeGeneratedMaterials;
+				s_generatedMaterialCleanupRegistered = false;
+			}
+
+			if (s_generatedSkyboxMaterial != null)
+			{
+				UnityEngine.Object.DestroyImmediate(s_generatedSkyboxMaterial);
+				s_generatedSkyboxMaterial = null;
+			}
+
+			s_generatedSkyboxSourceCubemapId = 0;
+			PreviewMatcapAssets.DisposeGeneratedMaterialCache();
 		}
 	}
 
@@ -855,6 +890,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			if (s_generatedMatcapMaterial != null)
 				UnityEngine.Object.DestroyImmediate(s_generatedMatcapMaterial);
 
+			PreviewSkyboxAssets.EnsureGeneratedMaterialCleanupCallbacks();
 			if (defaultMaterial != null)
 			{
 				s_generatedMatcapMaterial = new Material(defaultMaterial);
@@ -873,6 +909,17 @@ namespace NoodleHammer.PreviewForge.Editor
 			s_generatedMatcapMaterial.SetTexture(MatcapTexturePropertyName, resolvedTexture);
 			s_generatedMatcapTextureId = sourceTextureId;
 			return s_generatedMatcapMaterial;
+		}
+
+		internal static void DisposeGeneratedMaterialCache()
+		{
+			if (s_generatedMatcapMaterial != null)
+			{
+				UnityEngine.Object.DestroyImmediate(s_generatedMatcapMaterial);
+				s_generatedMatcapMaterial = null;
+			}
+
+			s_generatedMatcapTextureId = 0;
 		}
 	}
 }

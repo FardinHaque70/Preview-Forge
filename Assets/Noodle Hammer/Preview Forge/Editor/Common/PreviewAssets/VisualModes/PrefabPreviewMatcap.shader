@@ -5,55 +5,88 @@ Shader "Hidden/PrefabPreview/Matcap"
         _MatcapTex ("Matcap Texture", 2D) = "white" {}
     }
 
+    HLSLINCLUDE
+    #include "UnityCG.cginc"
+
+    sampler2D _MatcapTex;
+
+    struct Attributes
+    {
+        float4 vertex : POSITION;
+        float3 normal : NORMAL;
+    };
+
+    struct Varyings
+    {
+        float4 positionCS : SV_POSITION;
+        float3 viewNormal : TEXCOORD0;
+    };
+
+    Varyings Vert(Attributes input)
+    {
+        Varyings output;
+        output.positionCS = UnityObjectToClipPos(input.vertex);
+        float3 worldNormal = UnityObjectToWorldNormal(input.normal);
+        output.viewNormal = mul((float3x3) UNITY_MATRIX_V, worldNormal);
+        return output;
+    }
+
+    half4 Frag(Varyings input) : SV_Target
+    {
+        float3 viewNormal = normalize(input.viewNormal);
+        float2 uv = viewNormal.xy * 0.5 + 0.5;
+        half4 matcap = tex2D(_MatcapTex, uv);
+        return half4(matcap.rgb, 1.0h);
+    }
+    ENDHLSL
+
     SubShader
     {
-        Tags { "RenderType"="Opaque" "Queue"="Geometry" }
-
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Opaque" "Queue"="Geometry" }
         Pass
         {
             Cull Back
             ZWrite On
             ZTest LEqual
-
-            CGPROGRAM
+            HLSLPROGRAM
             #pragma target 3.0
-            #pragma vertex vert
-            #pragma fragment frag
-            #include "UnityCG.cginc"
-
-            sampler2D _MatcapTex;
-
-            struct appdata
-            {
-                float4 vertex : POSITION;
-                float3 normal : NORMAL;
-            };
-
-            struct v2f
-            {
-                float4 pos : SV_POSITION;
-                float3 viewNormal : TEXCOORD0;
-            };
-
-            v2f vert(appdata v)
-            {
-                v2f o;
-                o.pos = UnityObjectToClipPos(v.vertex);
-                float3 worldNormal = UnityObjectToWorldNormal(v.normal);
-                o.viewNormal = mul((float3x3)UNITY_MATRIX_V, worldNormal);
-                return o;
-            }
-
-            fixed4 frag(v2f i) : SV_Target
-            {
-                float3 n = normalize(i.viewNormal);
-                float2 uv = n.xy * 0.5 + 0.5;
-                fixed4 matcap = tex2D(_MatcapTex, uv);
-                return fixed4(matcap.rgb, 1.0);
-            }
-            ENDCG
+            #pragma vertex Vert
+            #pragma fragment Frag
+            ENDHLSL
         }
     }
 
-    FallBack Off
+    SubShader
+    {
+        Tags { "RenderPipeline"="HDRenderPipeline" "RenderType"="Opaque" "Queue"="Geometry" }
+        Pass
+        {
+            Cull Back
+            ZWrite On
+            ZTest LEqual
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            ENDHLSL
+        }
+    }
+
+    SubShader
+    {
+        Tags { "RenderType"="Opaque" "Queue"="Geometry" }
+        Pass
+        {
+            Cull Back
+            ZWrite On
+            ZTest LEqual
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            ENDHLSL
+        }
+    }
+
+    Fallback Off
 }
