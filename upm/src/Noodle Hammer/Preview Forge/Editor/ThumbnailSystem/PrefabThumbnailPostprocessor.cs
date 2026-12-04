@@ -12,10 +12,14 @@ namespace NoodleHammer.PreviewForge.Editor
             string[] movedFromAssetPaths)
         {
             bool changed = false;
-            changed |= Invalidate(importedAssets);
-            changed |= Invalidate(movedAssets);
-            changed |= Invalidate(movedFromAssetPaths);
-            changed |= Invalidate(deletedAssets);
+            changed |= Invalidate(importedAssets, deletePersistentFiles: false);
+            changed |= Invalidate(movedAssets, deletePersistentFiles: false);
+            changed |= Invalidate(movedFromAssetPaths, deletePersistentFiles: false);
+            changed |= Invalidate(deletedAssets, deletePersistentFiles: true);
+
+            // Settings edited outside the settings UI (version control, manual edits) must refresh cached tokens.
+            if (ContainsSettingsAsset(importedAssets))
+                PrefabThumbnailSettings.NotifyChanged();
 
             if (ContainsPrefabPath(deletedAssets))
             {
@@ -27,7 +31,7 @@ namespace NoodleHammer.PreviewForge.Editor
                 EditorApplication.RepaintProjectWindow();
         }
 
-        private static bool Invalidate(string[] paths)
+        private static bool Invalidate(string[] paths, bool deletePersistentFiles)
         {
             bool changed = false;
             if (paths == null)
@@ -43,11 +47,26 @@ namespace NoodleHammer.PreviewForge.Editor
                     continue;
 
                 PrefabThumbnailService.InvalidateSupportCacheForPath(path);
-                PrefabThumbnailService.InvalidatePath(path, repaintProjectWindow: false);
+                PrefabThumbnailService.InvalidatePath(path, repaintProjectWindow: false, deletePersistentFiles);
                 changed = true;
             }
 
             return changed;
+        }
+
+        private static bool ContainsSettingsAsset(string[] paths)
+        {
+            if (paths == null)
+                return false;
+
+            string settingsPath = PrefabThumbnailSettingsStorage.AssetPath;
+            for (int i = 0; i < paths.Length; i++)
+            {
+                if (string.Equals(paths[i], settingsPath, System.StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
         }
 
         private static bool ContainsPrefabPath(string[] paths)

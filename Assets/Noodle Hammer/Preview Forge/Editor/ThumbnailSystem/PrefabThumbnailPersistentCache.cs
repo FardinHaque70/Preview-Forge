@@ -78,9 +78,29 @@ namespace NoodleHammer.PreviewForge.Editor
                 long previousLength = hadExistingFile ? new FileInfo(path).Length : 0L;
                 WriteAllBytesAtomic(path, bytes);
                 UpdateCachedDiskStatsForWrite(hadExistingFile, previousLength, bytes.LongLength);
+                DeleteSupersededFiles(request, path);
             }
             catch
             {
+            }
+        }
+
+        // Imports no longer delete cache files, so drop older renders of the same guid/kind/surface
+        // (previous dependency hash or settings) once a newer render has been written.
+        private static void DeleteSupersededFiles(PrefabThumbnailRequest request, string currentPath)
+        {
+            string directory = Path.GetDirectoryName(currentPath);
+            if (string.IsNullOrEmpty(directory) || string.IsNullOrEmpty(request.Guid))
+                return;
+
+            string[] files = Directory.GetFiles(
+                directory,
+                $"{request.Guid}_{(int)request.AssetKind}_{(int)request.Surface}_*.png",
+                SearchOption.TopDirectoryOnly);
+            for (int i = 0; i < files.Length; i++)
+            {
+                if (!string.Equals(files[i], currentPath, StringComparison.Ordinal))
+                    TryDeleteFile(files[i], updateCachedStats: true);
             }
         }
 
@@ -142,6 +162,7 @@ namespace NoodleHammer.PreviewForge.Editor
             {
                 Directory.Delete(directory, true);
                 ResetCachedDiskStats();
+                PrefabThumbnailSupportIndex.Clear();
             }
             catch
             {
@@ -158,6 +179,11 @@ namespace NoodleHammer.PreviewForge.Editor
         internal static string BuildCacheKey(PrefabThumbnailRequest request, string dependencyToken, string settingsToken)
         {
             return $"{request.Guid}_{(int)request.AssetKind}_{(int)request.Surface}_{dependencyToken}_{settingsToken}_v{CacheFormatVersion}";
+        }
+
+        internal static string GetCacheDirectoryPath()
+        {
+            return GetCacheDirectory();
         }
 
         internal static string GetCacheDirectoryPathForTests()

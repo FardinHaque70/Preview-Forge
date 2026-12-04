@@ -38,18 +38,15 @@ namespace NoodleHammer.PreviewForge.Editor
 
         private static readonly Type PropertyEditorType = PreviewForgeEditorCompatibility.ResolveEditorType("UnityEditor.PropertyEditor");
 
-        // Prefer the internal method Unity uses to select previews; this also
-        // routes internal input/cursor ownership correctly instead of just
-        // flipping the backing field.
-        private static readonly MethodInfo SelectPreviewMethod =
-            PreviewForgeEditorCompatibility.GetInstanceMethod(PropertyEditorType, "SelectPreview")          // Unity 6+
-            ?? PreviewForgeEditorCompatibility.GetInstanceMethod(PropertyEditorType, "SetSelectedPreview")  // older spellings
-            ?? PreviewForgeEditorCompatibility.GetInstanceMethod(PropertyEditorType, "OnPreviewSelected");
+        // Unity 6 builds the preview pane only in ResetPreviewContainer, which its own selection paths
+        // (OnPreviewSelected / SetSelectedPreviewIndex) call after assigning m_SelectedPreview.
+        // Older IMGUI inspectors have no such method and draw m_SelectedPreview directly.
+        private static readonly MethodInfo ResetPreviewContainerMethod =
+            PreviewForgeEditorCompatibility.GetInstanceMethod(PropertyEditorType, "ResetPreviewContainer", Type.EmptyTypes);
 
         private static readonly MethodInfo GetInspectedObjectMethod = PreviewForgeEditorCompatibility.GetInstanceMethod(PropertyEditorType, "GetInspectedObject");
         private static readonly FieldInfo PreviewsField = PreviewForgeEditorCompatibility.GetInstanceField(PropertyEditorType, "m_Previews");
         private static readonly FieldInfo PropertyEditorTrackerField = PreviewForgeEditorCompatibility.GetInstanceField(PropertyEditorType, "m_Tracker");
-        // Only used as a last-resort fallback when the internal method is absent.
         private static readonly FieldInfo SelectedPreviewField = PreviewForgeEditorCompatibility.GetInstanceField(PropertyEditorType, "m_SelectedPreview");
         private static readonly PropertyInfo ActiveEditorTrackerActiveEditorsProperty =
             typeof(ActiveEditorTracker).GetProperty("activeEditors", BindingFlags.Instance | BindingFlags.Public);
@@ -564,7 +561,7 @@ namespace NoodleHammer.PreviewForge.Editor
             if (PropertyEditorType == null || PreviewsField == null)
                 return false;
 
-            if (SelectPreviewMethod == null && SelectedPreviewField == null)
+            if (SelectedPreviewField == null)
                 return false;
 
             if (string.IsNullOrEmpty(previewTypeName))
@@ -614,50 +611,39 @@ namespace NoodleHammer.PreviewForge.Editor
         }
 
         /// <summary>
-        /// Tries to select the preview via Unity's internal method first.
-        /// Falls back to direct field assignment only when the method is absent.
+        /// Selects the preview the same way Unity's own preview dropdown does: assign the selected preview,
+        /// then rebuild the preview pane when the inspector version requires it.
         /// </summary>
         private static bool TrySelectPreview(UnityObject propertyEditor, object preview)
         {
-            if (propertyEditor == null || preview == null)
+            if (propertyEditor == null || preview == null || SelectedPreviewField == null)
                 return false;
 
             if (IsPreviewAlreadySelected(propertyEditor, preview))
                 return true;
 
-            // ── Path 1: call Unity's internal SelectPreview / SetSelectedPreview ──
-            if (SelectPreviewMethod != null)
+            try
             {
-                try
-                {
-                    SelectPreviewMethod.Invoke(propertyEditor, new[] { preview });
-                    return true;
-                }
-                catch
-                {
-                    // Method signature mismatch — fall through to field path.
-                }
+                SelectedPreviewField.SetValue(propertyEditor, preview);
+            }
+            catch
+            {
+                return false;
             }
 
-            // ── Path 2: direct field assignment (last resort) ─────────────────
-            if (SelectedPreviewField != null)
+            if (ResetPreviewContainerMethod == null)
+                return true;
+
+            try
             {
-                try
-                {
-                    object current = SelectedPreviewField.GetValue(propertyEditor);
-                    if (ReferenceEquals(current, preview))
-                        return true; // already selected
-
-                    SelectedPreviewField.SetValue(propertyEditor, preview);
-                    return true;
-                }
-                catch
-                {
-                    return false;
-                }
+                ResetPreviewContainerMethod.Invoke(propertyEditor, null);
+                return true;
             }
-
-            return false;
+            catch (Exception exception)
+            {
+                LogDiagnostic($"reset-preview-container failed: {exception.GetBaseException().Message}");
+                return false;
+            }
         }
 
         private static bool HasSelectedPreviewInOpenPropertyEditors(string previewTypeName, UnityObject[] propertyEditors = null)

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 // Stores shared prefab-thumbnail configuration and renders the project settings UI.
@@ -30,7 +31,7 @@ namespace NoodleHammer.PreviewForge.Editor
         public const float D_RenderBudgetMs = 12f;
         public const int D_MemoryCacheMaxEntries = 200;
 
-        private const string SettingsTokenVersion = "prefab-thumb-v2";
+        private const string SettingsTokenVersion = "prefab-thumb-v3";
 
         public static event Action SettingsChanged;
 
@@ -65,9 +66,12 @@ namespace NoodleHammer.PreviewForge.Editor
             return surface == PrefabThumbnailSurface.ProjectWindowList ? ListRenderSize : GridRenderSize;
         }
 
+        private static string s_cachedPersistentSettingsToken;
+
+        // Cached because it is part of every disk cache lookup; cleared whenever settings change.
         public static string GetPersistentSettingsToken()
         {
-            return BuildPersistentSettingsToken(Storage);
+            return s_cachedPersistentSettingsToken ??= BuildPersistentSettingsToken(Storage);
         }
 
         internal static string BuildPersistentSettingsToken(PrefabThumbnailSettingsStorage storage)
@@ -75,9 +79,6 @@ namespace NoodleHammer.PreviewForge.Editor
             if (storage == null)
             {
                 return BuildPersistentSettingsToken(
-                    enabled: true,
-                    drawInProjectGrid: true,
-                    drawInProjectList: true,
                     gridRenderSize: D_GridRenderSize,
                     listRenderSize: D_ListRenderSize,
                     backgroundColor: D_BackgroundColor,
@@ -86,23 +87,15 @@ namespace NoodleHammer.PreviewForge.Editor
                     cameraYaw: D_CameraYaw,
                     cameraPitch: D_CameraPitch,
                     scanMaxSeconds: D_ScanMaxSeconds,
-                    particleRenderTimeoutSeconds: D_ParticleRenderTimeoutSeconds,
                     motionPadding: D_MotionPadding,
                     motionRadius: D_MotionRadius,
                     motionSpeed: D_MotionSpeed,
                     enableTightFraming: D_EnableTightFraming,
                     particleFramingPercentile: D_ParticleFramingPercentile,
-                    thumbnailFillTarget: D_ThumbnailFillTarget,
-                    maxRendersPerUpdate: D_MaxRendersPerUpdate,
-                    renderBudgetMs: D_RenderBudgetMs,
-                    memoryCacheMaxEntries: D_MemoryCacheMaxEntries,
-                    enablePersistentCache: true);
+                    thumbnailFillTarget: D_ThumbnailFillTarget);
             }
 
             return BuildPersistentSettingsToken(
-                storage.enabled,
-                storage.drawInProjectGrid,
-                storage.drawInProjectList,
                 storage.gridRenderSize,
                 storage.listRenderSize,
                 storage.backgroundColor,
@@ -111,30 +104,17 @@ namespace NoodleHammer.PreviewForge.Editor
                 storage.cameraYaw,
                 storage.cameraPitch,
                 storage.scanMaxSeconds,
-                storage.particleRenderTimeoutSeconds,
                 storage.motionPadding,
                 storage.motionRadius,
                 storage.motionSpeed,
                 storage.enableTightFraming,
                 storage.particleFramingPercentile,
-                storage.thumbnailFillTarget,
-                storage.maxRendersPerUpdate,
-                storage.renderBudgetMs,
-	                storage.memoryCacheMaxEntries,
-	                enablePersistentCache: true);
+                storage.thumbnailFillTarget);
         }
 
-        internal static string BuildParticleFramingSettingsFragment(bool enableTightFraming, float framingPercentile, float thumbnailFillTarget)
-        {
-            return
-                $"{enableTightFraming}|{Mathf.Clamp(framingPercentile, 0.80f, 0.99f):F4}|" +
-                $"{Mathf.Clamp(thumbnailFillTarget, 0.45f, 1f):F4}";
-        }
-
+        // Only settings that change the rendered pixels belong here. Visibility toggles, scheduling budgets,
+        // memory limits, and the render timeout must not invalidate the disk cache.
         internal static string BuildPersistentSettingsToken(
-            bool enabled,
-            bool drawInProjectGrid,
-            bool drawInProjectList,
             int gridRenderSize,
             int listRenderSize,
             Color backgroundColor,
@@ -143,30 +123,40 @@ namespace NoodleHammer.PreviewForge.Editor
             float cameraYaw,
             float cameraPitch,
             float scanMaxSeconds,
-            float particleRenderTimeoutSeconds,
             float motionPadding,
             float motionRadius,
             float motionSpeed,
             bool enableTightFraming,
             float particleFramingPercentile,
-            float thumbnailFillTarget,
-            int maxRendersPerUpdate,
-            float renderBudgetMs,
-            int memoryCacheMaxEntries,
-            bool enablePersistentCache)
+            float thumbnailFillTarget)
         {
-            string payload =
-                $"{enabled}|{drawInProjectGrid}|{drawInProjectList}|{Mathf.Clamp(gridRenderSize, 32, 128)}|{Mathf.Clamp(listRenderSize, 16, 64)}|" +
-                $"{backgroundColor.r:F4},{backgroundColor.g:F4},{backgroundColor.b:F4},{backgroundColor.a:F4}|" +
-                $"{Mathf.Clamp(boundsPadding, 0f, 1f):F4}|{Mathf.Clamp(cameraFov, 10f, 90f):F4}|{Mathf.Clamp(cameraYaw, -180f, 180f):F4}|{Mathf.Clamp(cameraPitch, -89f, 89f):F4}|" +
-                $"{Mathf.Clamp(scanMaxSeconds, 0.5f, 10f):F4}|{Mathf.Clamp(particleRenderTimeoutSeconds, 0.5f, 10f):F4}|{Mathf.Clamp(motionPadding, 0f, 3f):F4}|{Mathf.Clamp(motionRadius, 0.1f, 50f):F4}|{Mathf.Clamp(motionSpeed, 0.1f, 200f):F4}|" +
-	                $"{BuildParticleFramingSettingsFragment(enableTightFraming, particleFramingPercentile, thumbnailFillTarget)}|" +
-	                $"{Mathf.Max(1, maxRendersPerUpdate)}|{Mathf.Clamp(renderBudgetMs, 1f, 100f):F4}|{Mathf.Max(10, memoryCacheMaxEntries)}|true|{SettingsTokenVersion}";
+            CultureInfo c = CultureInfo.InvariantCulture;
+            string payload = string.Join(
+                "|",
+                Mathf.Clamp(gridRenderSize, 32, 128).ToString(c),
+                Mathf.Clamp(listRenderSize, 16, 64).ToString(c),
+                backgroundColor.r.ToString("F4", c),
+                backgroundColor.g.ToString("F4", c),
+                backgroundColor.b.ToString("F4", c),
+                backgroundColor.a.ToString("F4", c),
+                Mathf.Clamp(boundsPadding, 0f, 1f).ToString("F4", c),
+                Mathf.Clamp(cameraFov, 10f, 90f).ToString("F4", c),
+                Mathf.Clamp(cameraYaw, -180f, 180f).ToString("F4", c),
+                Mathf.Clamp(cameraPitch, -89f, 89f).ToString("F4", c),
+                Mathf.Clamp(scanMaxSeconds, 0.5f, 10f).ToString("F4", c),
+                Mathf.Clamp(motionPadding, 0f, 3f).ToString("F4", c),
+                Mathf.Clamp(motionRadius, 0.1f, 50f).ToString("F4", c),
+                Mathf.Clamp(motionSpeed, 0.1f, 200f).ToString("F4", c),
+                enableTightFraming ? "1" : "0",
+                Mathf.Clamp(particleFramingPercentile, 0.80f, 0.99f).ToString("F4", c),
+                Mathf.Clamp(thumbnailFillTarget, 0.45f, 1f).ToString("F4", c),
+                SettingsTokenVersion);
             return Hash128.Compute(payload).ToString();
         }
 
         public static void NotifyChanged()
         {
+            s_cachedPersistentSettingsToken = null;
             SettingsChanged?.Invoke();
             EditorApplication.RepaintProjectWindow();
         }
@@ -174,6 +164,7 @@ namespace NoodleHammer.PreviewForge.Editor
         internal static void ShutdownForPlayModeTransition()
         {
             SettingsChanged = null;
+            s_cachedPersistentSettingsToken = null;
         }
     }
 

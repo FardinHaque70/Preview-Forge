@@ -52,7 +52,7 @@ namespace NoodleHammer.PreviewForge.Editor
 
 				private const int SupportLookupMaxPerUpdate = 24;
 				private const double SupportLookupBudgetMs = 2.0;
-				private const int PersistentLoadMaxPerUpdate = 4;
+				private const int PersistentLoadMaxPerUpdate = 16;
 				private const double PersistentLoadBudgetMs = 2.0;
 				private const int StaleRequestFrameAge = 90;
 				private static bool ProjectWindowHookRegistered;
@@ -90,10 +90,12 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		public static void InvalidatePath(string assetPath)
 		{
-			InvalidatePath(assetPath, repaintProjectWindow: true);
+			InvalidatePath(assetPath, repaintProjectWindow: true, deletePersistentFiles: true);
 		}
 
-		internal static void InvalidatePath(string assetPath, bool repaintProjectWindow)
+		// Disk cache keys already include the asset dependency hash, so imports and moves only need to drop
+		// in-memory state; deleting the files would force re-rendering thumbnails whose content is unchanged.
+		internal static void InvalidatePath(string assetPath, bool repaintProjectWindow, bool deletePersistentFiles)
 		{
 			if (string.IsNullOrEmpty(assetPath))
 				return;
@@ -119,11 +121,12 @@ namespace NoodleHammer.PreviewForge.Editor
 				KnownNonPrefabGuids.Remove(guid);
 				PendingSupportLookupSet.Remove(guid);
 				RemoveKnownPersistentMissesForGuid(guid);
-				if (PrefabThumbnailSettings.EnablePersistentCache)
+				if (deletePersistentFiles)
 					PrefabThumbnailPersistentCache.InvalidateGuid(guid);
 			}
 
-			RefreshDiskStatsSnapshot();
+			if (deletePersistentFiles)
+				RefreshDiskStatsSnapshot();
 
 			if (repaintProjectWindow)
 				EditorApplication.RepaintProjectWindow();
@@ -431,6 +434,10 @@ namespace NoodleHammer.PreviewForge.Editor
 
 			DrawLoadingPlaceholder(contentRect);
 
+			// Let the pending disk load finish before queuing a render; a miss repaints and comes back here.
+			if (PendingPersistentLoadSet.Contains(request))
+				return;
+
 			if (!IsKnownFailed(request, dependencyToken))
 				Enqueue(request, prioritize: true);
 		}
@@ -499,6 +506,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			double start = EditorApplication.timeSinceStartup;
 			int processed = 0;
 			bool anyLoaded = false;
+			bool anyMissed = false;
 
 			while (PendingPersistentLoadQueue.Count > 0 && processed < PersistentLoadMaxPerUpdate)
 			{
@@ -516,6 +524,7 @@ namespace NoodleHammer.PreviewForge.Editor
 				if (!PrefabThumbnailPersistentCache.TryLoadTexture(deferred.Request, deferred.RequestDependencyToken, out Texture2D cachedTexture))
 				{
 					KnownPersistentCacheMisses.Add(deferred.CacheKey);
+					anyMissed = true;
 					continue;
 				}
 
@@ -523,7 +532,8 @@ namespace NoodleHammer.PreviewForge.Editor
 				anyLoaded = true;
 			}
 
-			if (anyLoaded)
+			// Misses repaint too, so the Project window can queue renders for them.
+			if (anyLoaded || anyMissed)
 				EditorApplication.RepaintProjectWindow();
 		}
 
@@ -571,7 +581,7 @@ namespace NoodleHammer.PreviewForge.Editor
 					try
 				{
 					if (TryGetRendererForRequest(request, out IPrefabThumbnailRenderer renderer))
-						texture = renderer.Render(request.AssetPath, request.Surface);
+						texture = RenderWithSynchronousShaders(renderer, request);
 				}
 				catch (Exception)
 				{ }
@@ -736,7 +746,7 @@ namespace NoodleHammer.PreviewForge.Editor
 				try
 				{
 					if (TryGetRendererForRequest(request, out IPrefabThumbnailRenderer renderer))
-						texture = renderer.Render(request.AssetPath, request.Surface);
+						texture = RenderWithSynchronousShaders(renderer, request);
 				}
 				catch (Exception)
 				{
@@ -752,6 +762,22 @@ namespace NoodleHammer.PreviewForge.Editor
 				StoreCacheRecord(request, dependencyToken, texture, persistToDisk: PrefabThumbnailSettings.EnablePersistentCache);
 				return ModalGenerateRequestResult.Rendered;
 			}
+
+		// Thumbnails are cached to disk, so they must not capture Unity's placeholder shader while variants
+		// compile asynchronously; compile synchronously for the duration of the render instead.
+		private static Texture2D RenderWithSynchronousShaders(IPrefabThumbnailRenderer renderer, PrefabThumbnailRequest request)
+		{
+			bool previousAllowAsync = ShaderUtil.allowAsyncCompilation;
+			ShaderUtil.allowAsyncCompilation = false;
+			try
+			{
+				return renderer.Render(request.AssetPath, request.Surface);
+			}
+			finally
+			{
+				ShaderUtil.allowAsyncCompilation = previousAllowAsync;
+			}
+		}
 
 		private static void DrawRecord(Rect contentRect, Texture texture)
 		{
@@ -818,6 +844,19 @@ namespace NoodleHammer.PreviewForge.Editor
 				return cached.SupportInfo.Supported;
 			}
 
+			// Cheap synchronous checks first: non-prefab assets are rejected by extension, and prefabs whose
+			// dependency hash matches the persisted support index skip loading the prefab entirely.
+			if (!TryGetPrefabAssetPath(guid, out string prefabPath))
+				return false;
+
+			if (TryResolveFromSupportIndex(guid, prefabPath, out SupportCacheEntry indexed))
+			{
+				assetPath = indexed.AssetPath;
+				dependencyToken = indexed.DependencyToken;
+				assetKind = indexed.SupportInfo.AssetKind;
+				return indexed.SupportInfo.Supported;
+			}
+
 			if (!allowSynchronousResolve)
 			{
 				EnqueueSupportLookup(guid);
@@ -831,6 +870,44 @@ namespace NoodleHammer.PreviewForge.Editor
 			dependencyToken = resolved.DependencyToken;
 			assetKind = resolved.SupportInfo.AssetKind;
 			return resolved.SupportInfo.Supported;
+		}
+
+		private static bool TryGetPrefabAssetPath(string guid, out string assetPath)
+		{
+			assetPath = AssetDatabase.GUIDToAssetPath(guid);
+			if (string.IsNullOrEmpty(assetPath))
+				return false;
+
+			if (assetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+				return true;
+
+			KnownNonPrefabGuids.Add(guid);
+			return false;
+		}
+
+		private static bool TryResolveFromSupportIndex(string guid, string assetPath, out SupportCacheEntry entry)
+		{
+			entry = default;
+			string dependencyToken = GetDependencyToken(assetPath);
+			if (!PrefabThumbnailSupportIndex.TryGetKind(guid, dependencyToken, out PrefabThumbnailAssetKind kind))
+				return false;
+
+			bool supported = kind != PrefabThumbnailAssetKind.Unsupported;
+			IPrefabThumbnailRenderer renderer = supported ? PrefabThumbnailRendererRegistry.FindByKind(kind) : null;
+			if (supported && renderer == null)
+				return false;
+
+			entry = new SupportCacheEntry
+			{
+				AssetPath = assetPath,
+				DependencyToken = supported ? dependencyToken : string.Empty,
+				SupportInfo = supported
+					? new PrefabThumbnailSupportInfo(true, kind, renderer.Priority)
+					: PrefabThumbnailSupportInfo.Unsupported,
+				Renderer = renderer,
+			};
+			SupportCache[guid] = entry;
+			return true;
 		}
 
 		private static void EnqueueSupportLookup(string guid)
@@ -879,7 +956,16 @@ namespace NoodleHammer.PreviewForge.Editor
 
 			GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
 			IPrefabThumbnailRenderer renderer = PrefabThumbnailRendererRegistry.FindBestRenderer(prefab, guid, assetPath, out PrefabThumbnailSupportInfo supportInfo);
-			string dependencyToken = supportInfo.Supported ? GetDependencyToken(assetPath) : string.Empty;
+			string resolvedDependencyToken = GetDependencyToken(assetPath);
+			string dependencyToken = supportInfo.Supported ? resolvedDependencyToken : string.Empty;
+			// Missing-script results (handled above) are not persisted: restoring scripts may not change the prefab's hash.
+			if (prefab != null)
+			{
+				PrefabThumbnailSupportIndex.Set(
+					guid,
+					supportInfo.Supported ? supportInfo.AssetKind : PrefabThumbnailAssetKind.Unsupported,
+					resolvedDependencyToken);
+			}
 
 			entry = new SupportCacheEntry
 			{
@@ -1236,6 +1322,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			{
 				PrefabThumbnailSettings.SettingsChanged -= HandleSettingsChanged;
 				PrefabThumbnailSettings.SettingsChanged += HandleSettingsChanged;
+				RegisterLifetimeHooks();
 				s_initialized = true;
 				s_readOnlyDuringPlayMode = false;
 				RefreshRuntimeHooks();
@@ -1245,6 +1332,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			{
 				s_initialized = true;
 				PrefabThumbnailSettings.SettingsChanged -= HandleSettingsChanged;
+				RegisterLifetimeHooks();
 				s_readOnlyDuringPlayMode = true;
 				RefreshRuntimeHooks();
 			}
@@ -1260,6 +1348,7 @@ namespace NoodleHammer.PreviewForge.Editor
 				}
 
 				PrefabThumbnailSettings.SettingsChanged -= HandleSettingsChanged;
+				PrefabThumbnailSupportIndex.SaveIfDirty();
 				s_readOnlyDuringPlayMode = true;
 				ClearPlayModeTransientState();
 				RefreshRuntimeHooks();
@@ -1269,10 +1358,34 @@ namespace NoodleHammer.PreviewForge.Editor
 			internal static void ShutdownForPlayModeTransition()
 			{
 				PrefabThumbnailSettings.SettingsChanged -= HandleSettingsChanged;
+				PrefabThumbnailSupportIndex.SaveIfDirty();
 				s_readOnlyDuringPlayMode = false;
 				UnregisterRuntimeHooks();
 				ClearVolatileState();
 				s_initialized = false;
+			}
+
+			private static void RegisterLifetimeHooks()
+			{
+				AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+				AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
+				EditorApplication.quitting -= OnEditorQuitting;
+				EditorApplication.quitting += OnEditorQuitting;
+			}
+
+			// Cached textures are HideAndDontSave native objects that outlive the domain; destroy them before the
+			// static dictionary that references them is lost, and keep the support index for the next domain.
+			private static void OnBeforeAssemblyReload()
+			{
+				AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+				PrefabThumbnailSupportIndex.SaveIfDirty();
+				UnregisterRuntimeHooks();
+				ClearInMemoryThumbnailCache();
+			}
+
+			private static void OnEditorQuitting()
+			{
+				PrefabThumbnailSupportIndex.SaveIfDirty();
 			}
 
 		private static void MarkRequestSeen(PrefabThumbnailRequest request)

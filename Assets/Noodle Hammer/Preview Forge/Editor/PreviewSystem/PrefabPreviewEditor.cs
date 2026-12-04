@@ -68,6 +68,15 @@ namespace NoodleHammer.PreviewForge.Editor
         {
             if (PreviewEditorTransitionGuard.IsUnsafeTransition())
             {
+                // Unity 6 builds the preview pane only when the Inspector rebuilds, and an asset refresh can
+                // trigger that rebuild. Answering false here would leave the selection with no preview pane,
+                // so keep the current preview alive through plain asset refreshes.
+                if (PreviewEditorTransitionGuard.IsAssetUpdateOnly() && _activeImplementation != null)
+                {
+                    LogResolveState("asset-update-hold");
+                    return true;
+                }
+
                 CleanupActiveImplementation(clearSessionCache: true);
                 LogResolveState("unsafe-transition");
                 return false;

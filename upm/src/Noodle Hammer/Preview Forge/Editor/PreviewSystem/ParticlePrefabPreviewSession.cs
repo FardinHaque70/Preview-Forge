@@ -98,6 +98,7 @@ namespace NoodleHammer.PreviewForge.Editor
 		private float _motionSpeed = 60f;
 		private float _motionSize = 3f;
 		private float _maxPlaybackTime = 5f;
+		private float _earliestStartDelay;
 		private float[] _intensityProfile = Array.Empty<float>();
 		private float[] _rawIntensitySamples = Array.Empty<float>();
 		private IntensityProfileStatus _intensityProfileStatus = IntensityProfileStatus.NotStarted;
@@ -928,6 +929,7 @@ namespace NoodleHammer.PreviewForge.Editor
 		{
 			_hasLoopingSystem = false;
 			float maxDuration = 0.1f;
+			float earliestStartDelay = float.MaxValue;
 			int totalSystems = 0;
 
 			for (int i = 0; i < _particleSystems.Count; i++)
@@ -941,9 +943,14 @@ namespace NoodleHammer.PreviewForge.Editor
 				if (main.loop)
 					_hasLoopingSystem = true;
 
-				float systemEnd = Mathf.Max(0.1f, main.duration + GetMaxStartLifetime(main.startLifetime));
+				// Include start delay so delayed non-looping effects are not restarted before they emit.
+				float startDelay = GetMaxStartLifetime(main.startDelay);
+				float systemEnd = Mathf.Max(0.1f, startDelay + main.duration + GetMaxStartLifetime(main.startLifetime));
 				maxDuration = Mathf.Max(maxDuration, systemEnd);
+				earliestStartDelay = Mathf.Min(earliestStartDelay, GetMinStartDelay(main.startDelay));
 			}
+
+			_earliestStartDelay = totalSystems > 0 ? earliestStartDelay : 0f;
 
 			_maxPlaybackTime = _hasLoopingSystem
 				? LoopingPreviewDurationCap
@@ -1215,6 +1222,21 @@ namespace NoodleHammer.PreviewForge.Editor
 			}
 		}
 
+		private static float GetMinStartDelay(ParticleSystem.MinMaxCurve curve)
+		{
+			switch (curve.mode)
+			{
+				case ParticleSystemCurveMode.Constant:
+					return Mathf.Max(0f, curve.constant);
+
+				case ParticleSystemCurveMode.TwoConstants:
+					return Mathf.Max(0f, Mathf.Min(curve.constantMin, curve.constantMax));
+
+				default:
+					return 0f;
+			}
+		}
+
 		private static float GetCurveMaxValue(AnimationCurve curve)
 		{
 			if (curve == null || curve.length == 0)
@@ -1240,6 +1262,8 @@ namespace NoodleHammer.PreviewForge.Editor
 
 			if (_needsMotion)
 			{
+				// Motion previews orbit the emitter around the authored root, so keep the camera on the root.
+				_pivot = _authoredRootPosition;
 				_targetDistance = Mathf.Clamp(
 					ComputeMotionFramingDistance(
 						_preview.camera.fieldOfView,
@@ -1247,21 +1271,23 @@ namespace NoodleHammer.PreviewForge.Editor
 						PreviewSettings.MotionPadding),
 					MinDistance,
 					MaxAutoFrameDistance) * MotionFitDistanceScale;
+				_targetDistance = Mathf.Clamp(_targetDistance, MinDistance, MaxAutoFrameDistance);
 			}
 			else
 			{
+				// Containment distance assumes the camera looks at the bounds center; aiming at the root instead
+				// pushes offset or rising effects (child emitters, gravity, shape offsets) out of view.
+				_pivot = framingBounds.center;
 				Quaternion framingRotation = Quaternion.Euler(_targetOrbit.y, _targetOrbit.x, 0f);
-				_targetDistance = Mathf.Clamp(
-					ComputeContainmentDistance(
-						_preview.camera.fieldOfView,
-						framingBounds,
-						framingRotation,
-						FramingBoundsPadding),
-					MinDistance,
-					MaxAutoFrameDistance) * NonMotionFitDistanceScale;
+				_targetDistance = ComputeContainmentDistance(
+					_preview.camera.fieldOfView,
+					framingBounds,
+					framingRotation,
+					FramingBoundsPadding) * NonMotionFitDistanceScale;
+				_targetDistance = Mathf.Clamp(_targetDistance, MinDistance, MaxDistance);
 			}
 
-			_targetDistance = Mathf.Clamp(_targetDistance, MinDistance, MaxAutoFrameDistance);
+			_targetPivot = _pivot;
 
 			_distance = Mathf.Clamp(_targetDistance, MinDistance, MaxDistance);
 			_orbitAngularVelocity = Vector2.zero;
@@ -1275,7 +1301,8 @@ namespace NoodleHammer.PreviewForge.Editor
 			scanBounds = default;
 			bool hasBounds = false;
 
-			float scanEnd = Mathf.Min(FramingScanMaxSeconds, Mathf.Max(0.0001f, _maxPlaybackTime));
+			// Scan from the first possible emission so delayed effects still produce framing bounds.
+			float scanEnd = Mathf.Min(_earliestStartDelay + FramingScanMaxSeconds, Mathf.Max(0.0001f, _maxPlaybackTime));
 			RestartInternal();
 
 			if (TryComputeVisualBounds(out Bounds initialBounds))

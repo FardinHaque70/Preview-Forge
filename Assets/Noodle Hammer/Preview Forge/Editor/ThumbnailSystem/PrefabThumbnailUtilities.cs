@@ -179,6 +179,17 @@ namespace NoodleHammer.PreviewForge.Editor
             return bestRenderer;
         }
 
+        public static IPrefabThumbnailRenderer FindByKind(PrefabThumbnailAssetKind kind)
+        {
+            for (int i = 0; i < Renderers.Count; i++)
+            {
+                if (Renderers[i].Kind == kind)
+                    return Renderers[i];
+            }
+
+            return null;
+        }
+
         private static void Register(IPrefabThumbnailRenderer renderer)
         {
             if (renderer == null)

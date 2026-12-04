@@ -437,13 +437,73 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
         }
 
         [Test]
+        public void SupportIndex_RoundTripsThroughDiskAndRejectsChangedDependencyHash()
+        {
+            string tempDirectory = Path.Combine(Path.GetTempPath(), "PreviewForgeTests", System.Guid.NewGuid().ToString("N"));
+            // Saving drops guids that no longer resolve, so use a guid that exists in every project.
+            string guid = AssetDatabase.AssetPathToGUID("Assets");
+            try
+            {
+                Assume.That(guid, Is.Not.Empty);
+                PrefabThumbnailSupportIndex.SetDirectoryOverrideForTests(tempDirectory);
+                PrefabThumbnailSupportIndex.Set(guid, PrefabThumbnailAssetKind.ParticlePrefab, "hash-a");
+                PrefabThumbnailSupportIndex.SaveIfDirty();
+
+                PrefabThumbnailSupportIndex.ResetForTests();
+                Assert.That(PrefabThumbnailSupportIndex.TryGetKind(guid, "hash-a", out PrefabThumbnailAssetKind kind), Is.True);
+                Assert.That(kind, Is.EqualTo(PrefabThumbnailAssetKind.ParticlePrefab));
+                Assert.That(PrefabThumbnailSupportIndex.TryGetKind(guid, "hash-b", out _), Is.False);
+            }
+            finally
+            {
+                PrefabThumbnailSupportIndex.SetDirectoryOverrideForTests(null);
+                if (Directory.Exists(tempDirectory))
+                    Directory.Delete(tempDirectory, true);
+            }
+        }
+
+        [Test]
+        public void PersistentCache_SaveRemovesSupersededRendersForSameSurface()
+        {
+            string tempDirectory = Path.Combine(Path.GetTempPath(), "PreviewForgeTests", System.Guid.NewGuid().ToString("N"));
+            PrefabThumbnailRequest request = new PrefabThumbnailRequest(
+                "superseded-guid",
+                "Assets/Superseded.prefab",
+                PrefabThumbnailAssetKind.ParticlePrefab,
+                PrefabThumbnailSurface.ProjectWindowGrid);
+            Texture2D texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            try
+            {
+                PrefabThumbnailPersistentCache.SetCacheDirectoryOverrideForTests(tempDirectory);
+                texture.Apply();
+                PrefabThumbnailPersistentCache.SaveTexture(request, "old-hash", texture);
+                PrefabThumbnailPersistentCache.SaveTexture(request, "new-hash", texture);
+
+                string[] files = Directory.GetFiles(tempDirectory, "superseded-guid_*.png");
+                Assert.That(files.Length, Is.EqualTo(1));
+                StringAssert.Contains("_new-hash_", Path.GetFileName(files[0]));
+            }
+            finally
+            {
+                PrefabThumbnailPersistentCache.SetCacheDirectoryOverrideForTests(null);
+                PrefabThumbnailPersistentCache.ResetCachedDiskStatsForTests();
+                if (Directory.Exists(tempDirectory))
+                    Directory.Delete(tempDirectory, true);
+
+                Object.DestroyImmediate(texture);
+            }
+        }
+
+        [Test]
         public void BulkGeneration_PersistentCacheHit_LoadsSynchronouslyWithoutDeferredQueue()
         {
             string tempDirectory = Path.Combine(Path.GetTempPath(), "PreviewForgeTests", System.Guid.NewGuid().ToString("N"));
-            const string dependencyToken = "0";
+            const string assetPath = "Assets/CacheHit.prefab";
+            // Match the token the service computes for this path (an all-zero hash for a missing asset).
+            string dependencyToken = AssetDatabase.GetAssetDependencyHash(assetPath).ToString();
             PrefabThumbnailRequest request = new PrefabThumbnailRequest(
                 "cache-hit-guid",
-                "Assets/CacheHit.prefab",
+                assetPath,
                 PrefabThumbnailAssetKind.ParticlePrefab,
                 PrefabThumbnailSurface.ProjectWindowGrid);
             Texture2D texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
@@ -564,7 +624,8 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
 
                 Assert.That(bounds.min.x, Is.EqualTo(-170f).Within(0.01f));
                 Assert.That(bounds.max.x, Is.EqualTo(180f).Within(0.01f));
-                Assert.That(bounds.min.y, Is.EqualTo(-25f).Within(0.01f));
+                // The right image (height 120 centered at y=30) extends lower than the left one.
+                Assert.That(bounds.min.y, Is.EqualTo(-30f).Within(0.01f));
                 Assert.That(bounds.max.y, Is.EqualTo(90f).Within(0.01f));
 
                 Object.DestroyImmediate(left);
@@ -762,9 +823,6 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
         public void SharedSettingsToken_ChangesWhenSharedDisplaySettingsChange()
         {
             string baseline = PrefabThumbnailSettings.BuildPersistentSettingsToken(
-                enabled: true,
-                drawInProjectGrid: true,
-                drawInProjectList: true,
                 gridRenderSize: 128,
                 listRenderSize: 32,
                 backgroundColor: new Color(0.15f, 0.15f, 0.15f, 1f),
@@ -773,22 +831,14 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
                 cameraYaw: 35f,
                 cameraPitch: 25f,
                 scanMaxSeconds: 3f,
-                particleRenderTimeoutSeconds: 3f,
                 motionPadding: 0.2f,
                 motionRadius: 3f,
                 motionSpeed: 60f,
                 enableTightFraming: true,
                 particleFramingPercentile: 0.92f,
-                thumbnailFillTarget: 1f,
-                maxRendersPerUpdate: 1,
-                renderBudgetMs: 12f,
-                memoryCacheMaxEntries: 200,
-                enablePersistentCache: true);
+                thumbnailFillTarget: 1f);
 
             string changed = PrefabThumbnailSettings.BuildPersistentSettingsToken(
-                enabled: true,
-                drawInProjectGrid: true,
-                drawInProjectList: true,
                 gridRenderSize: 96,
                 listRenderSize: 32,
                 backgroundColor: new Color(0.15f, 0.15f, 0.15f, 1f),
@@ -797,17 +847,12 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
                 cameraYaw: 35f,
                 cameraPitch: 25f,
                 scanMaxSeconds: 3f,
-                particleRenderTimeoutSeconds: 3f,
                 motionPadding: 0.2f,
                 motionRadius: 3f,
                 motionSpeed: 60f,
                 enableTightFraming: true,
                 particleFramingPercentile: 0.92f,
-                thumbnailFillTarget: 1f,
-                maxRendersPerUpdate: 1,
-                renderBudgetMs: 12f,
-                memoryCacheMaxEntries: 200,
-                enablePersistentCache: true);
+                thumbnailFillTarget: 1f);
 
             Assert.That(changed, Is.Not.EqualTo(baseline));
         }
@@ -816,9 +861,6 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
         public void SharedSettingsToken_ChangesWhenParticleFramingSettingsChange()
         {
             string baseline = PrefabThumbnailSettings.BuildPersistentSettingsToken(
-                enabled: true,
-                drawInProjectGrid: true,
-                drawInProjectList: true,
                 gridRenderSize: 128,
                 listRenderSize: 32,
                 backgroundColor: new Color(0.15f, 0.15f, 0.15f, 1f),
@@ -827,22 +869,14 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
                 cameraYaw: 35f,
                 cameraPitch: 25f,
                 scanMaxSeconds: 3f,
-                particleRenderTimeoutSeconds: 3f,
                 motionPadding: 0.2f,
                 motionRadius: 3f,
                 motionSpeed: 60f,
                 enableTightFraming: true,
                 particleFramingPercentile: 0.92f,
-                thumbnailFillTarget: 1f,
-                maxRendersPerUpdate: 1,
-                renderBudgetMs: 12f,
-                memoryCacheMaxEntries: 200,
-                enablePersistentCache: true);
+                thumbnailFillTarget: 1f);
 
             string changed = PrefabThumbnailSettings.BuildPersistentSettingsToken(
-                enabled: true,
-                drawInProjectGrid: true,
-                drawInProjectList: true,
                 gridRenderSize: 128,
                 listRenderSize: 32,
                 backgroundColor: new Color(0.15f, 0.15f, 0.15f, 1f),
@@ -851,73 +885,41 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
                 cameraYaw: 35f,
                 cameraPitch: 25f,
                 scanMaxSeconds: 3f,
-                particleRenderTimeoutSeconds: 3f,
                 motionPadding: 0.2f,
                 motionRadius: 3f,
                 motionSpeed: 60f,
                 enableTightFraming: true,
                 particleFramingPercentile: 0.97f,
-                thumbnailFillTarget: 1f,
-                maxRendersPerUpdate: 1,
-                renderBudgetMs: 12f,
-                memoryCacheMaxEntries: 200,
-                enablePersistentCache: true);
+                thumbnailFillTarget: 1f);
 
             Assert.That(changed, Is.Not.EqualTo(baseline));
         }
 
         [Test]
-        public void SharedSettingsToken_ChangesWhenParticleRenderTimeoutChanges()
+        public void SharedSettingsToken_IgnoresVisibilityPerformanceAndTimeoutSettings()
         {
-            string baseline = PrefabThumbnailSettings.BuildPersistentSettingsToken(
-                enabled: true,
-                drawInProjectGrid: true,
-                drawInProjectList: true,
-                gridRenderSize: 128,
-                listRenderSize: 32,
-                backgroundColor: new Color(0.15f, 0.15f, 0.15f, 1f),
-                boundsPadding: 0.15f,
-                cameraFov: 30f,
-                cameraYaw: 35f,
-                cameraPitch: 25f,
-                scanMaxSeconds: 3f,
-                particleRenderTimeoutSeconds: 2f,
-                motionPadding: 0.2f,
-                motionRadius: 3f,
-                motionSpeed: 60f,
-                enableTightFraming: true,
-                particleFramingPercentile: 0.92f,
-                thumbnailFillTarget: 1f,
-                maxRendersPerUpdate: 1,
-                renderBudgetMs: 12f,
-                memoryCacheMaxEntries: 200,
-                enablePersistentCache: true);
+            PrefabThumbnailSettingsStorage baseline = ScriptableObject.CreateInstance<PrefabThumbnailSettingsStorage>();
+            PrefabThumbnailSettingsStorage changed = ScriptableObject.CreateInstance<PrefabThumbnailSettingsStorage>();
+            try
+            {
+                baseline.ResetToDefaults();
+                changed.ResetToDefaults();
+                changed.drawInProjectList = !baseline.drawInProjectList;
+                changed.drawInProjectGrid = !baseline.drawInProjectGrid;
+                changed.particleRenderTimeoutSeconds = baseline.particleRenderTimeoutSeconds + 2f;
+                changed.maxRendersPerUpdate = baseline.maxRendersPerUpdate + 3;
+                changed.renderBudgetMs = baseline.renderBudgetMs + 10f;
+                changed.memoryCacheMaxEntries = baseline.memoryCacheMaxEntries + 100;
 
-            string changed = PrefabThumbnailSettings.BuildPersistentSettingsToken(
-                enabled: true,
-                drawInProjectGrid: true,
-                drawInProjectList: true,
-                gridRenderSize: 128,
-                listRenderSize: 32,
-                backgroundColor: new Color(0.15f, 0.15f, 0.15f, 1f),
-                boundsPadding: 0.15f,
-                cameraFov: 30f,
-                cameraYaw: 35f,
-                cameraPitch: 25f,
-                scanMaxSeconds: 3f,
-                particleRenderTimeoutSeconds: 3f,
-                motionPadding: 0.2f,
-                motionRadius: 3f,
-                motionSpeed: 60f,
-                enableTightFraming: true,
-                particleFramingPercentile: 0.92f,
-                thumbnailFillTarget: 1f,
-                maxRendersPerUpdate: 1,
-                renderBudgetMs: 12f,
-                memoryCacheMaxEntries: 200,
-                enablePersistentCache: true);
-
-            Assert.That(changed, Is.Not.EqualTo(baseline));
+                Assert.That(
+                    PrefabThumbnailSettings.BuildPersistentSettingsToken(changed),
+                    Is.EqualTo(PrefabThumbnailSettings.BuildPersistentSettingsToken(baseline)));
+            }
+            finally
+            {
+                Object.DestroyImmediate(baseline);
+                Object.DestroyImmediate(changed);
+            }
         }
 
         [Test]
@@ -927,6 +929,15 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
             Assert.That(PreviewEditorTransitionGuard.ComputeIsUnsafeTransitionForTests(true, false, false), Is.True);
             Assert.That(PreviewEditorTransitionGuard.ComputeIsUnsafeTransitionForTests(false, true, false), Is.True);
             Assert.That(PreviewEditorTransitionGuard.ComputeIsUnsafeTransitionForTests(false, false, true), Is.True);
+        }
+
+        [Test]
+        public void PreviewEditorTransitionGuard_AssetUpdateOnlyExcludesCompileAndPlayMode()
+        {
+            Assert.That(PreviewEditorTransitionGuard.ComputeIsAssetUpdateOnlyForTests(false, true, false), Is.True);
+            Assert.That(PreviewEditorTransitionGuard.ComputeIsAssetUpdateOnlyForTests(false, false, false), Is.False);
+            Assert.That(PreviewEditorTransitionGuard.ComputeIsAssetUpdateOnlyForTests(true, true, false), Is.False);
+            Assert.That(PreviewEditorTransitionGuard.ComputeIsAssetUpdateOnlyForTests(false, true, true), Is.False);
         }
 
         [Test]
@@ -1000,6 +1011,25 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
             PreviewUpdateLoop.EnsureRegistered(ref secondRegistration, callback);
             Assert.That(PreviewUpdateLoop.GetRegisteredCallbackCountForTests(), Is.EqualTo(1));
             PreviewUpdateLoop.EnsureUnregistered(ref secondRegistration, callback);
+            PreviewUpdateLoop.ShutdownForPlayModeTransition();
+        }
+
+        [Test]
+        public void PreviewUpdateLoop_ReRegistersOwnerWithStaleFlagAfterShutdown()
+        {
+            PreviewUpdateLoop.InitializeForEditMode();
+
+            bool isRegistered = false;
+            EditorApplication.CallbackFunction callback = () => { };
+            PreviewUpdateLoop.EnsureRegistered(ref isRegistered, callback);
+            PreviewUpdateLoop.ShutdownForPlayModeTransition();
+
+            // The owner still believes it is registered, as after a play mode transition without a domain reload.
+            Assert.That(isRegistered, Is.True);
+            PreviewUpdateLoop.EnsureRegistered(ref isRegistered, callback);
+            Assert.That(PreviewUpdateLoop.GetRegisteredCallbackCountForTests(), Is.EqualTo(1));
+
+            PreviewUpdateLoop.EnsureUnregistered(ref isRegistered, callback);
             PreviewUpdateLoop.ShutdownForPlayModeTransition();
         }
 

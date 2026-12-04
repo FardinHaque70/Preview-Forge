@@ -318,9 +318,6 @@ namespace NoodleHammer.PreviewForge.Editor
         #region Update Loop
         private void EnableUpdate()
         {
-            if (_updateRegistered)
-                return;
-
             PreviewUpdateLoop.EnsureRegistered(ref _updateRegistered, OnUpdate);
         }
 

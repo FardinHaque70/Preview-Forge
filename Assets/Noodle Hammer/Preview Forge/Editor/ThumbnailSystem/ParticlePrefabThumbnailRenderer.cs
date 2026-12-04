@@ -96,6 +96,27 @@ namespace NoodleHammer.PreviewForge.Editor
 
                 bool needsMotion = ParticleMotionDetectionUtility.NeedsMotion(systems);
 
+                // Grid and list thumbnails share the same frame choice; only the output size differs.
+                string frameSolveKey = BuildFrameSolveKey(assetPath);
+                if (TryGetFrameSolve(frameSolveKey, out FrameSolve cachedSolve))
+                {
+                    ResetSimulation(systems, instance, needsMotion, authoredRootPosition, authoredRootRotation);
+                    float cachedElapsed = 0f;
+                    bool cachedFirstStep = true;
+                    AdvanceSimulationTo(
+                        systems,
+                        instance,
+                        needsMotion,
+                        cachedSolve.Time,
+                        authoredRootPosition,
+                        authoredRootRotation,
+                        timeoutDeadline,
+                        ref cachedElapsed,
+                        ref cachedFirstStep);
+                    FrameCamera(preview.camera, preview.lights[0], cachedSolve.Bounds, needsMotion, applyTargetFill: true);
+                    return RenderCurrentFrame(preview, renderers, rendererInitialStates, thumbnailSize, cachedSolve.Time, timeoutDeadline);
+                }
+
                 float coarseScanMax = Mathf.Min(GetScanMaxSeconds(systems, useMaxLifetime: false), PrefabThumbnailSettings.ScanMaxSeconds);
                 bool foundBest = TryFindBestCandidate(
                     systems,
@@ -161,6 +182,7 @@ namespace NoodleHammer.PreviewForge.Editor
                 if (targetBounds.size.sqrMagnitude <= 0.0001f)
                     targetBounds = ComputeVisualBounds(systems, timeoutDeadline);
 
+                StoreFrameSolve(frameSolveKey, targetTime, targetBounds);
                 FrameCamera(preview.camera, preview.lights[0], targetBounds, needsMotion, applyTargetFill: true);
 
                 return RenderCurrentFrame(preview, renderers, rendererInitialStates, thumbnailSize, targetTime, timeoutDeadline);
@@ -181,6 +203,58 @@ namespace NoodleHammer.PreviewForge.Editor
                     Object.DestroyImmediate(instance);
             }
         }
+
+        #region Frame Solve Cache
+
+        private readonly struct FrameSolve
+        {
+            public readonly float Time;
+            public readonly Bounds Bounds;
+
+            public FrameSolve(float time, Bounds bounds)
+            {
+                Time = time;
+                Bounds = bounds;
+            }
+        }
+
+        private const int MaxFrameSolveEntries = 64;
+        private static readonly Dictionary<string, FrameSolve> FrameSolves = new(StringComparer.Ordinal);
+
+        // Keyed by asset content and visual settings so a changed prefab or framing setting re-solves.
+        private static string BuildFrameSolveKey(string assetPath)
+        {
+            string dependencyHash;
+            try
+            {
+                dependencyHash = AssetDatabase.GetAssetDependencyHash(assetPath).ToString();
+            }
+            catch
+            {
+                return null;
+            }
+
+            return $"{assetPath}|{dependencyHash}|{PrefabThumbnailSettings.GetPersistentSettingsToken()}";
+        }
+
+        private static bool TryGetFrameSolve(string key, out FrameSolve solve)
+        {
+            solve = default;
+            return key != null && FrameSolves.TryGetValue(key, out solve);
+        }
+
+        private static void StoreFrameSolve(string key, float time, Bounds bounds)
+        {
+            if (key == null)
+                return;
+
+            if (FrameSolves.Count >= MaxFrameSolveEntries)
+                FrameSolves.Clear();
+
+            FrameSolves[key] = new FrameSolve(time, bounds);
+        }
+
+        #endregion
 
         private static bool TryFindBestCandidate(
             ParticleSystem[] systems,

@@ -26,7 +26,12 @@ namespace NoodleHammer.PreviewForge.Editor
 
         internal static void EnsureRegistered(ref bool isRegistered, EditorApplication.CallbackFunction updateAction)
         {
-            if (isRegistered || updateAction == null)
+            if (updateAction == null)
+                return;
+
+            // A play mode transition without a domain reload clears the shared registrations while
+            // owners keep their flag set, so trust the shared set rather than the caller's flag.
+            if (isRegistered && RegisteredCallbacks.Contains(updateAction))
                 return;
 
             EditorApplication.update -= updateAction;

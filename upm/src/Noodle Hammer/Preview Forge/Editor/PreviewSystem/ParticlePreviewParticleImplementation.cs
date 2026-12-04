@@ -19,6 +19,7 @@ namespace NoodleHammer.PreviewForge.Editor
         private const int ScrubberIndex = 3;
         private const int LightsIndex = 5;
         private const int GridIndex = 6;
+        private const float MinRenderableSize = 8f;
 
         private ParticlePrefabPreviewSession _session;
         private readonly List<PreviewToolbarItem> _toolbarItems = new(7);
@@ -77,14 +78,19 @@ namespace NoodleHammer.PreviewForge.Editor
             if (_session.NeedsMotion)
                 DrawMotionBar(ref previewRect);
 
-            bool inputChanged = _session.HandleInput(previewRect, Event.current);
-            bool cameraChanged = _session.TickInteraction();
-            _session.Draw(previewRect, background);
-            if (PreviewSettings.ShowStatsEnabled)
-                DrawInfoPanel(previewRect);
+            // The toolbar and motion bar can consume a short preview pane entirely; rendering into an
+            // empty rect produces render texture errors, so only render when there is real space.
+            if (previewRect.width >= MinRenderableSize && previewRect.height >= MinRenderableSize)
+            {
+                bool inputChanged = _session.HandleInput(previewRect, Event.current);
+                bool cameraChanged = _session.TickInteraction();
+                _session.Draw(previewRect, background);
+                if (PreviewSettings.ShowStatsEnabled)
+                    DrawInfoPanel(previewRect);
 
-            if (inputChanged || cameraChanged)
-                RequestPreviewRepaint();
+                if (inputChanged || cameraChanged)
+                    RequestPreviewRepaint();
+            }
 
             if (_session.IsPlaying || _session.HasPendingCameraMotion || _session.HasPendingBackgroundWork)
                 EnablePlaybackUpdate();
@@ -480,9 +486,6 @@ namespace NoodleHammer.PreviewForge.Editor
         #region Update Loop
         private void EnablePlaybackUpdate()
         {
-            if (_playbackUpdateRegistered)
-                return;
-
             PreviewUpdateLoop.EnsureRegistered(ref _playbackUpdateRegistered, OnPlaybackUpdate);
             PreviewParticleTrace.Log("ParticleImplementation", $"impl=#{_implementationId} enable-update session=#{_session?.TraceId ?? 0}");
         }

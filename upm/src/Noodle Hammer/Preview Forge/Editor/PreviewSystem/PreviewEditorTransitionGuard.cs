@@ -13,6 +13,24 @@ namespace NoodleHammer.PreviewForge.Editor
                 EditorApplication.isPlayingOrWillChangePlaymode);
         }
 
+        // True during a plain AssetDatabase refresh (for example the auto-refresh when the editor regains focus),
+        // with no compile or play mode change in progress.
+        internal static bool IsAssetUpdateOnly()
+        {
+            return ComputeIsAssetUpdateOnlyForTests(
+                EditorApplication.isCompiling,
+                EditorApplication.isUpdating,
+                EditorApplication.isPlayingOrWillChangePlaymode);
+        }
+
+        internal static bool ComputeIsAssetUpdateOnlyForTests(
+            bool isCompiling,
+            bool isUpdating,
+            bool isPlayingOrWillChangePlaymode)
+        {
+            return isUpdating && !isCompiling && !isPlayingOrWillChangePlaymode;
+        }
+
         internal static bool ComputeIsUnsafeTransitionForTests(
             bool isCompiling,
             bool isUpdating,

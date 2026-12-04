@@ -8,19 +8,35 @@ namespace NoodleHammer.PreviewForge.Editor
         private const string SettingsPath = "Assets/Noodle Hammer/Preview Forge/Settings/PrefabThumbnailSettings.asset";
         private const string LegacySettingsPath = "Assets/Noodle Hammer/Preview Forge/Settings/ParticleThumbnailSettings.asset";
 
+        private const double TransientInstanceRecheckSeconds = 1.0d;
+        private static PrefabThumbnailSettingsStorage s_cachedInstance;
+        private static double s_cachedInstanceResolvedTime = -1d;
+
+        // Settings are read for every visible Project-window item on every repaint, so the resolved asset is
+        // cached. A persisted asset stays valid until Unity destroys it; transient defaults (no asset saved yet)
+        // are re-resolved at most once per second so a newly created asset is picked up.
         internal static PrefabThumbnailSettingsStorage instance
         {
             get
             {
+                if (s_cachedInstance != null
+                    && (EditorUtility.IsPersistent(s_cachedInstance)
+                        || EditorApplication.timeSinceStartup - s_cachedInstanceResolvedTime < TransientInstanceRecheckSeconds))
+                {
+                    return s_cachedInstance;
+                }
+
                 TryMigrateLegacySettingsAsset();
                 string serializedSettingsPath = ResolveSerializedSettingsPath();
-                return ProjectSettingsAssetUtility.LoadOrCreate<PrefabThumbnailSettingsStorage>(
+                s_cachedInstance = ProjectSettingsAssetUtility.LoadOrCreate<PrefabThumbnailSettingsStorage>(
                     SettingsPath,
                     storage =>
                     {
                         storage.ResetToDefaults();
                         storage.ApplySerializedSettings(serializedSettingsPath);
                     });
+                s_cachedInstanceResolvedTime = EditorApplication.timeSinceStartup;
+                return s_cachedInstance;
             }
         }
 
@@ -129,6 +145,7 @@ namespace NoodleHammer.PreviewForge.Editor
             enablePersistentCache = true;
         }
 
+        internal static string AssetPath => SettingsPath;
         internal static string GetSettingsPathForTests() => SettingsPath;
         internal static string GetLegacySettingsPathForTests() => LegacySettingsPath;
 

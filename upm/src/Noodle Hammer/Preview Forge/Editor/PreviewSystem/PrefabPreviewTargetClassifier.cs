@@ -34,18 +34,16 @@ namespace NoodleHammer.PreviewForge.Editor
             if (!IsPersistentPrefabAsset(prefabAsset))
                 return PrefabPreviewTargetKind.Unsupported;
 
-            bool hasModelRenderer = HasSupportedModelRenderer(prefabAsset);
-            bool hasSpriteRenderer = HasSupportedSpriteRenderer(prefabAsset);
-            bool rootHasParticleSystem = prefabAsset.GetComponent<ParticleSystem>() != null;
+            // Particle wins first and uses the same rule as the Project-window thumbnail, so a VFX prefab
+            // with helper meshes or sprites (flash quads, debris, inactive helpers) still gets the particle preview.
+            if (PrefabThumbnailDetection.IsParticlePrefab(prefabAsset))
+                return PrefabPreviewTargetKind.Particle;
 
-            if (hasModelRenderer)
+            if (HasSupportedModelRenderer(prefabAsset))
                 return PrefabPreviewTargetKind.Model;
 
-            if (hasSpriteRenderer)
+            if (HasSupportedSpriteRenderer(prefabAsset))
                 return PrefabPreviewTargetKind.Sprite;
-
-            if (rootHasParticleSystem)
-                return PrefabPreviewTargetKind.Particle;
 
             return PrefabPreviewTargetKind.Unsupported;
         }
@@ -101,6 +99,10 @@ namespace NoodleHammer.PreviewForge.Editor
                 if (IsTmpRenderer(renderer))
                     continue;
 
+                MeshFilter meshFilter = renderer.GetComponent<MeshFilter>();
+                if (meshFilter == null || meshFilter.sharedMesh == null)
+                    continue;
+
                 return true;
             }
 
@@ -108,7 +110,7 @@ namespace NoodleHammer.PreviewForge.Editor
             for (int i = 0; i < skinnedRenderers.Length; i++)
             {
                 SkinnedMeshRenderer renderer = skinnedRenderers[i];
-                if (renderer == null)
+                if (renderer == null || renderer.sharedMesh == null)
                     continue;
 
                 if (IsTmpRenderer(renderer))
@@ -128,7 +130,7 @@ namespace NoodleHammer.PreviewForge.Editor
             SpriteRenderer[] spriteRenderers = prefab.GetComponentsInChildren<SpriteRenderer>(true);
             for (int i = 0; i < spriteRenderers.Length; i++)
             {
-                if (spriteRenderers[i] != null)
+                if (spriteRenderers[i] != null && spriteRenderers[i].sprite != null)
                     return true;
             }
 
