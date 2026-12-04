@@ -110,3 +110,6 @@ Assets/Showcase.meta
 Assets/Scenes
 Assets/Scenes.meta
 Assets/Settings
+
+# Local agent helper scripts and screenshots (never commit)
+/AgentScripts/

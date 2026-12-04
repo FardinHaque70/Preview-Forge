@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Text;
 using UnityEditor;
@@ -8,7 +9,7 @@ using Object = UnityEngine.Object;
 
 namespace NoodleHammer.PreviewForge.Editor
 {
-    internal sealed class ParticlePrefabThumbnailRenderer : IPrefabThumbnailRenderer
+    internal sealed class ParticlePrefabThumbnailRenderer : IPrefabThumbnailRenderer, IIncrementalPrefabThumbnailRenderer
     {
         private const float CoarseSampleStep = 1f / 30f;
         private const float RefineSampleStep = 1f / 120f;
@@ -35,10 +36,6 @@ namespace NoodleHammer.PreviewForge.Editor
 
         private static readonly ParticleSystem.Particle[] ParticleBuffer = new ParticleSystem.Particle[MaxParticleBuffer];
 
-        private sealed class ParticleThumbnailRenderTimeoutException : Exception
-        {
-        }
-
         public PrefabThumbnailAssetKind Kind => PrefabThumbnailAssetKind.ParticlePrefab;
         public int Priority => 100;
 
@@ -52,157 +49,176 @@ namespace NoodleHammer.PreviewForge.Editor
                 : PrefabThumbnailSupportInfo.Unsupported;
         }
 
-        public Texture2D Render(string assetPath, PrefabThumbnailSurface surface)
+        #region Render Job
+
+        // Everything one render owns. It lives across editor updates while the job is in progress.
+        private sealed class RenderContext
         {
-            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
-            if (prefab == null)
-                return null;
+            public string AssetPath;
+            public PrefabThumbnailSurface Surface;
+            public GameObject Instance;
+            public PreviewRenderUtility Preview;
+            public ParticleSystem[] Systems;
+            public Renderer[] Renderers;
+            public bool[] RendererStates;
+            public bool NeedsMotion;
+            public Vector3 RootPosition;
+            public Quaternion RootRotation;
+            public float Elapsed;
+            public bool FirstStep;
+            public Texture2D Result;
 
-            GameObject instance = null;
-            PreviewRenderUtility preview = null;
-            Renderer[] renderers = null;
-            bool[] rendererInitialStates = null;
+            public Camera Camera => Preview.camera;
 
-            try
+            public Texture2D TakeResult()
             {
-                int thumbnailSize = PrefabThumbnailSettings.GetRenderSize(surface);
-                double timeoutDeadline = GetRenderTimeoutDeadline();
+                Texture2D result = Result;
+                Result = null;
+                return result;
+            }
 
-                instance = Object.Instantiate(prefab);
-                instance.hideFlags = HideFlags.HideAndDontSave;
-                ForceActivateHierarchy(instance);
-                ThrowIfRenderTimedOut(timeoutDeadline);
-                Vector3 authoredRootPosition = instance.transform.position;
-                Quaternion authoredRootRotation = instance.transform.rotation;
-
-                ParticleSystem[] systems = instance.GetComponentsInChildren<ParticleSystem>(true);
-                if (systems == null || systems.Length == 0)
-                    return null;
-                EnsureDeterministicSeeds(systems, instance.transform);
-
-                preview = new PreviewRenderUtility(true);
-                preview.camera.clearFlags = CameraClearFlags.SolidColor;
-                preview.camera.backgroundColor = PrefabThumbnailSettings.BackgroundColor;
-                preview.cameraFieldOfView = PrefabThumbnailSettings.CameraFov;
-                preview.camera.nearClipPlane = 0.01f;
-                preview.camera.farClipPlane = 1000f;
-                preview.lights[0].intensity = 1.3f;
-                preview.lights[1].intensity = 0f;
-                preview.AddSingleGO(instance);
-
-                renderers = instance.GetComponentsInChildren<Renderer>(true);
-                rendererInitialStates = CaptureRendererEnabledStates(renderers);
-                PreviewRenderCompatibilityUtility.SetRenderersEnabled(renderers, false);
-
-                bool needsMotion = ParticleMotionDetectionUtility.NeedsMotion(systems);
-
-                // Grid and list thumbnails share the same frame choice; only the output size differs.
-                string frameSolveKey = BuildFrameSolveKey(assetPath);
-                if (TryGetFrameSolve(frameSolveKey, out FrameSolve cachedSolve))
+            public void Cleanup()
+            {
+                if (Result != null)
                 {
-                    ResetSimulation(systems, instance, needsMotion, authoredRootPosition, authoredRootRotation);
-                    float cachedElapsed = 0f;
-                    bool cachedFirstStep = true;
-                    AdvanceSimulationTo(
-                        systems,
-                        instance,
-                        needsMotion,
-                        cachedSolve.Time,
-                        authoredRootPosition,
-                        authoredRootRotation,
-                        timeoutDeadline,
-                        ref cachedElapsed,
-                        ref cachedFirstStep);
-                    FrameCamera(preview.camera, preview.lights[0], cachedSolve.Bounds, needsMotion, applyTargetFill: true);
-                    return RenderCurrentFrame(preview, renderers, rendererInitialStates, thumbnailSize, cachedSolve.Time, timeoutDeadline);
+                    Object.DestroyImmediate(Result);
+                    Result = null;
                 }
 
-                float coarseScanMax = Mathf.Min(GetScanMaxSeconds(systems, useMaxLifetime: false), PrefabThumbnailSettings.ScanMaxSeconds);
-                bool foundBest = TryFindBestCandidate(
-                    systems,
-                    instance,
-                    preview.camera,
-                    needsMotion,
-                    coarseScanMax,
-                    authoredRootPosition,
-                    authoredRootRotation,
-                    timeoutDeadline,
-                    out ParticleFrameCandidate bestCandidate);
-
-                float targetTime = foundBest ? bestCandidate.Time : CoarseSampleStep;
-                Bounds targetBounds = foundBest ? bestCandidate.Bounds : new Bounds(Vector3.zero, Vector3.one * 2f);
-
-                ResetSimulation(systems, instance, needsMotion, authoredRootPosition, authoredRootRotation);
-                float elapsed = 0f;
-                bool firstStep = true;
-                AdvanceSimulationTo(
-                    systems,
-                    instance,
-                    needsMotion,
-                    targetTime,
-                    authoredRootPosition,
-                    authoredRootRotation,
-                    timeoutDeadline,
-                    ref elapsed,
-                    ref firstStep);
-
-                if (CountLiveParticles(systems) <= 0)
+                if (Preview != null)
                 {
-                    float fallbackScanMax = Mathf.Min(GetScanMaxSeconds(systems, useMaxLifetime: true), PrefabThumbnailSettings.ScanMaxSeconds);
-                    float fallbackTime = FindFirstVisibleTime(
-                        systems,
-                        instance,
-                        preview.camera,
-                        needsMotion,
-                        fallbackScanMax,
-                        authoredRootPosition,
-                        authoredRootRotation,
-                        timeoutDeadline,
-                        out Bounds fallbackBounds);
-                    if (fallbackTime >= 0f)
-                    {
-                        targetTime = fallbackTime;
-                        targetBounds = fallbackBounds;
-                        ResetSimulation(systems, instance, needsMotion, authoredRootPosition, authoredRootRotation);
-                        elapsed = 0f;
-                        firstStep = true;
-                        AdvanceSimulationTo(
-                            systems,
-                            instance,
-                            needsMotion,
-                            targetTime,
-                            authoredRootPosition,
-                            authoredRootRotation,
-                            timeoutDeadline,
-                            ref elapsed,
-                            ref firstStep);
-                    }
+                    Preview.Cleanup();
+                    Preview = null;
                 }
 
-                if (targetBounds.size.sqrMagnitude <= 0.0001f)
-                    targetBounds = ComputeVisualBounds(systems, timeoutDeadline);
-
-                StoreFrameSolve(frameSolveKey, targetTime, targetBounds);
-                FrameCamera(preview.camera, preview.lights[0], targetBounds, needsMotion, applyTargetFill: true);
-
-                return RenderCurrentFrame(preview, renderers, rendererInitialStates, thumbnailSize, targetTime, timeoutDeadline);
-            }
-            catch (ParticleThumbnailRenderTimeoutException)
-            {
-                Debug.LogWarning(
-                    $"[Preview Forge] Skipped particle thumbnail for '{assetPath}' after {PrefabThumbnailSettings.ParticleRenderTimeoutSeconds:F1}s. " +
-                    "Increase Particle > Render Timeout if you want to allow heavier VFX previews.");
-                return null;
-            }
-            finally
-            {
-                if (preview != null)
-                    preview.Cleanup();
-
-                if (instance != null)
-                    Object.DestroyImmediate(instance);
+                if (Instance != null)
+                {
+                    Object.DestroyImmediate(Instance);
+                    Instance = null;
+                }
             }
         }
+
+        private sealed class CandidateResult
+        {
+            public bool Found;
+            public ParticleFrameCandidate Candidate;
+        }
+
+        private sealed class ScanState
+        {
+            public int PeakLiveCount;
+            public bool HasCoverageFallback;
+            public ParticleFrameCandidate CoverageFallback;
+        }
+
+        public Texture2D Render(string assetPath, PrefabThumbnailSurface surface)
+        {
+            using (PrefabThumbnailRenderJob job = BeginRender(assetPath, surface))
+            {
+                job.RunToCompletion();
+                return job.TakeResult();
+            }
+        }
+
+        public PrefabThumbnailRenderJob BeginRender(string assetPath, PrefabThumbnailSurface surface)
+        {
+            RenderContext context = new RenderContext { AssetPath = assetPath, Surface = surface };
+            float timeoutSeconds = PrefabThumbnailSettings.ParticleRenderTimeoutSeconds;
+            return new PrefabThumbnailRenderJob(
+                RenderRoutine(context),
+                context.TakeResult,
+                context.Cleanup,
+                timeoutSeconds,
+                () => Debug.LogWarning(
+                    $"[Preview Forge] Skipped particle thumbnail for '{assetPath}' after {timeoutSeconds:F1}s of render work. " +
+                    "Increase Particle > Render Timeout if you want to allow heavier VFX previews."));
+        }
+
+        private static IEnumerator RenderRoutine(RenderContext ctx)
+        {
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ctx.AssetPath);
+            if (prefab == null)
+                yield break;
+
+            int thumbnailSize = PrefabThumbnailSettings.GetRenderSize(ctx.Surface);
+
+            ctx.Instance = Object.Instantiate(prefab);
+            ctx.Instance.hideFlags = HideFlags.HideAndDontSave;
+            ForceActivateHierarchy(ctx.Instance);
+            ctx.RootPosition = ctx.Instance.transform.position;
+            ctx.RootRotation = ctx.Instance.transform.rotation;
+
+            ctx.Systems = ctx.Instance.GetComponentsInChildren<ParticleSystem>(true);
+            if (ctx.Systems == null || ctx.Systems.Length == 0)
+                yield break;
+            EnsureDeterministicSeeds(ctx.Systems, ctx.Instance.transform);
+
+            ctx.Preview = new PreviewRenderUtility(true);
+            ctx.Preview.camera.clearFlags = CameraClearFlags.SolidColor;
+            ctx.Preview.camera.backgroundColor = PrefabThumbnailSettings.BackgroundColor;
+            ctx.Preview.cameraFieldOfView = PrefabThumbnailSettings.CameraFov;
+            ctx.Preview.camera.nearClipPlane = 0.01f;
+            ctx.Preview.camera.farClipPlane = 1000f;
+            ctx.Preview.lights[0].intensity = 1.3f;
+            ctx.Preview.lights[1].intensity = 0f;
+            ctx.Preview.AddSingleGO(ctx.Instance);
+
+            ctx.Renderers = ctx.Instance.GetComponentsInChildren<Renderer>(true);
+            ctx.RendererStates = CaptureRendererEnabledStates(ctx.Renderers);
+            PreviewRenderCompatibilityUtility.SetRenderersEnabled(ctx.Renderers, false);
+
+            ctx.NeedsMotion = ParticleMotionDetectionUtility.NeedsMotion(ctx.Systems);
+            yield return null;
+
+            // Grid and list thumbnails share the same frame choice; only the output size differs.
+            string frameSolveKey = BuildFrameSolveKey(ctx.AssetPath);
+            if (TryGetFrameSolve(frameSolveKey, out FrameSolve cachedSolve))
+            {
+                ResetSimulation(ctx);
+                yield return AdvanceSimulationRoutine(ctx, cachedSolve.Time);
+                yield return null;
+                FrameCamera(ctx.Camera, ctx.Preview.lights[0], cachedSolve.Bounds, ctx.NeedsMotion, applyTargetFill: true);
+                ctx.Result = RenderCurrentFrame(ctx, thumbnailSize, cachedSolve.Time);
+                yield break;
+            }
+
+            float coarseScanMax = Mathf.Min(GetScanMaxSeconds(ctx.Systems, useMaxLifetime: false), PrefabThumbnailSettings.ScanMaxSeconds);
+            CandidateResult best = new CandidateResult();
+            yield return FindBestCandidateRoutine(ctx, coarseScanMax, best);
+
+            float targetTime = best.Found ? best.Candidate.Time : CoarseSampleStep;
+            Bounds targetBounds = best.Found ? best.Candidate.Bounds : new Bounds(Vector3.zero, Vector3.one * 2f);
+
+            ResetSimulation(ctx);
+            yield return AdvanceSimulationRoutine(ctx, targetTime);
+
+            if (CountLiveParticles(ctx.Systems) <= 0)
+            {
+                float fallbackScanMax = Mathf.Min(GetScanMaxSeconds(ctx.Systems, useMaxLifetime: true), PrefabThumbnailSettings.ScanMaxSeconds);
+                CandidateResult firstVisible = new CandidateResult();
+                yield return FindFirstVisibleRoutine(ctx, fallbackScanMax, firstVisible);
+                if (firstVisible.Found)
+                {
+                    targetTime = firstVisible.Candidate.Time;
+                    targetBounds = firstVisible.Candidate.Bounds;
+                    ResetSimulation(ctx);
+                    yield return AdvanceSimulationRoutine(ctx, targetTime);
+                }
+            }
+
+            if (targetBounds.size.sqrMagnitude <= 0.0001f)
+                targetBounds = ComputeVisualBounds(ctx.Systems);
+
+            StoreFrameSolve(frameSolveKey, targetTime, targetBounds);
+
+            // Start the final render in a fresh slice; it can't be split further.
+            yield return null;
+            FrameCamera(ctx.Camera, ctx.Preview.lights[0], targetBounds, ctx.NeedsMotion, applyTargetFill: true);
+            ctx.Result = RenderCurrentFrame(ctx, thumbnailSize, targetTime);
+        }
+
+        #endregion
 
         #region Frame Solve Cache
 
@@ -256,51 +272,27 @@ namespace NoodleHammer.PreviewForge.Editor
 
         #endregion
 
-        private static bool TryFindBestCandidate(
-            ParticleSystem[] systems,
-            GameObject instance,
-            Camera camera,
-            bool needsMotion,
-            float scanMax,
-            Vector3 authoredRootPosition,
-            Quaternion authoredRootRotation,
-            double timeoutDeadline,
-            out ParticleFrameCandidate bestCandidate)
+        #region Frame Search
+
+        private static IEnumerator FindBestCandidateRoutine(RenderContext ctx, float scanMax, CandidateResult result)
         {
-            bestCandidate = default;
+            result.Found = false;
             if (scanMax <= 0f)
-                return false;
+                yield break;
 
-            int peakLiveCount = 0;
-            bool hasCoverageFallback = false;
-            ParticleFrameCandidate coverageFallback = default;
-
+            ScanState scan = new ScanState();
             List<ParticleFrameCandidate> coarseCandidates = new List<ParticleFrameCandidate>(96);
-            SampleCandidatesInRange(
-                systems,
-                instance,
-                camera,
-                needsMotion,
-                startTime: 0f,
-                endTime: scanMax,
-                sampleStep: CoarseSampleStep,
-                coarseCandidates,
-                authoredRootPosition,
-                authoredRootRotation,
-                timeoutDeadline,
-                ref peakLiveCount,
-                ref hasCoverageFallback,
-                ref coverageFallback);
+            yield return SampleCandidatesRoutine(ctx, 0f, scanMax, CoarseSampleStep, coarseCandidates, scan);
 
             if (coarseCandidates.Count == 0)
             {
-                if (hasCoverageFallback)
+                if (scan.HasCoverageFallback)
                 {
-                    bestCandidate = coverageFallback;
-                    return true;
+                    result.Found = true;
+                    result.Candidate = scan.CoverageFallback;
                 }
 
-                return false;
+                yield break;
             }
 
             List<ParticleFrameCandidate> allCandidates = new List<ParticleFrameCandidate>(coarseCandidates.Count + 128);
@@ -308,99 +300,49 @@ namespace NoodleHammer.PreviewForge.Editor
 
             float earlyBurstEnd = Mathf.Min(scanMax, EarlyBurstScanSeconds);
             if (earlyBurstEnd > 0.0001f)
-            {
-                SampleCandidatesInRange(
-                    systems,
-                    instance,
-                    camera,
-                    needsMotion,
-                    startTime: 0f,
-                    endTime: earlyBurstEnd,
-                    sampleStep: EarlyBurstSampleStep,
-                    allCandidates,
-                    authoredRootPosition,
-                    authoredRootRotation,
-                    timeoutDeadline,
-                    ref peakLiveCount,
-                    ref hasCoverageFallback,
-                    ref coverageFallback);
-            }
+                yield return SampleCandidatesRoutine(ctx, 0f, earlyBurstEnd, EarlyBurstSampleStep, allCandidates, scan);
 
             List<float> refineSeeds = SelectTopRefineSeedTimes(coarseCandidates, MaxRefineSeeds);
             List<Vector2> refineRanges = BuildMergedRefineRanges(refineSeeds, scanMax, RefineWindowHalfSpan);
             for (int i = 0; i < refineRanges.Count; i++)
             {
                 Vector2 range = refineRanges[i];
-                SampleCandidatesInRange(
-                    systems,
-                    instance,
-                    camera,
-                    needsMotion,
-                    startTime: range.x,
-                    endTime: range.y,
-                    sampleStep: RefineSampleStep,
-                    allCandidates,
-                    authoredRootPosition,
-                    authoredRootRotation,
-                    timeoutDeadline,
-                    ref peakLiveCount,
-                    ref hasCoverageFallback,
-                    ref coverageFallback);
+                yield return SampleCandidatesRoutine(ctx, range.x, range.y, RefineSampleStep, allCandidates, scan);
             }
 
-            if (TrySelectHighIntensityWindowMidpointCandidate(
-                    systems,
-                    instance,
-                    camera,
-                    needsMotion,
-                    scanMax,
-                    peakLiveCount,
-                    authoredRootPosition,
-                    authoredRootRotation,
-                    timeoutDeadline,
-                    out ParticleFrameCandidate intensityWindowCandidate))
+            CandidateResult intensityWindow = new CandidateResult();
+            yield return HighIntensityWindowMidpointRoutine(ctx, scanMax, scan.PeakLiveCount, intensityWindow);
+            if (intensityWindow.Found)
             {
-                bestCandidate = intensityWindowCandidate;
-                return true;
+                result.Found = true;
+                result.Candidate = intensityWindow.Candidate;
+                yield break;
             }
 
             if (TrySelectPeakAliveCandidate(allCandidates, out ParticleFrameCandidate peakCandidate))
             {
-                bestCandidate = peakCandidate;
-                return true;
+                result.Found = true;
+                result.Candidate = peakCandidate;
+                yield break;
             }
 
-            if (hasCoverageFallback)
+            if (scan.HasCoverageFallback)
             {
-                bestCandidate = coverageFallback;
-                return true;
+                result.Found = true;
+                result.Candidate = scan.CoverageFallback;
             }
-
-            return false;
         }
 
-        private static bool TrySelectHighIntensityWindowMidpointCandidate(
-            ParticleSystem[] systems,
-            GameObject instance,
-            Camera camera,
-            bool needsMotion,
-            float scanMax,
-            int peakLiveCount,
-            Vector3 authoredRootPosition,
-            Quaternion authoredRootRotation,
-            double timeoutDeadline,
-            out ParticleFrameCandidate candidate)
+        private static IEnumerator HighIntensityWindowMidpointRoutine(RenderContext ctx, float scanMax, int peakLiveCount, CandidateResult result)
         {
-            candidate = default;
+            result.Found = false;
             if (scanMax <= 0f || peakLiveCount <= 0)
-                return false;
+                yield break;
 
             int liveThreshold = Mathf.Max(1, Mathf.CeilToInt(peakLiveCount * HighIntensityThresholdNormalized));
             float sampleStep = Mathf.Max(1f / 1000f, IntensityWindowSampleStep);
 
-            ResetSimulation(systems, instance, needsMotion, authoredRootPosition, authoredRootRotation);
-            float elapsed = 0f;
-            bool firstStep = true;
+            ResetSimulation(ctx);
 
             bool inWindow = false;
             float windowStart = 0f;
@@ -417,22 +359,13 @@ namespace NoodleHammer.PreviewForge.Editor
             float bestWindowScore = -1f;
             float bestWindowDuration = 0f;
 
-            while (elapsed < scanMax - 0.0001f)
+            while (ctx.Elapsed < scanMax - 0.0001f)
             {
-                ThrowIfRenderTimedOut(timeoutDeadline);
-                float targetTime = Mathf.Min(scanMax, elapsed + sampleStep);
-                AdvanceSimulationTo(
-                    systems,
-                    instance,
-                    needsMotion,
-                    targetTime,
-                    authoredRootPosition,
-                    authoredRootRotation,
-                    timeoutDeadline,
-                    ref elapsed,
-                    ref firstStep);
+                yield return null;
+                AdvanceSimulationTo(ctx, Mathf.Min(scanMax, ctx.Elapsed + sampleStep));
 
-                int liveCount = CountLiveParticles(systems);
+                float elapsed = ctx.Elapsed;
+                int liveCount = CountLiveParticles(ctx.Systems);
                 bool qualifies = liveCount >= liveThreshold;
 
                 if (qualifies)
@@ -496,33 +429,14 @@ namespace NoodleHammer.PreviewForge.Editor
             }
 
             if (!hasBestWindow)
-                return false;
+                yield break;
 
             float midpointTime = (bestWindowStart + bestWindowEnd) * 0.5f;
-            if (TrySampleCandidateAtTime(
-                    systems,
-                    instance,
-                    camera,
-                    needsMotion,
-                    midpointTime,
-                    authoredRootPosition,
-                    authoredRootRotation,
-                    timeoutDeadline,
-                    out candidate))
-            {
-                return true;
-            }
+            yield return SampleCandidateAtTimeRoutine(ctx, midpointTime, result);
+            if (result.Found)
+                yield break;
 
-            return TrySampleCandidateAtTime(
-                systems,
-                instance,
-                camera,
-                needsMotion,
-                bestWindowPeakTime,
-                authoredRootPosition,
-                authoredRootRotation,
-                timeoutDeadline,
-                out candidate);
+            yield return SampleCandidateAtTimeRoutine(ctx, bestWindowPeakTime, result);
         }
 
         private static void EvaluateIntensityWindow(
@@ -566,78 +480,46 @@ namespace NoodleHammer.PreviewForge.Editor
             bestWindowDuration = duration;
         }
 
-        private static void SampleCandidatesInRange(
-            ParticleSystem[] systems,
-            GameObject instance,
-            Camera camera,
-            bool needsMotion,
+        private static IEnumerator SampleCandidatesRoutine(
+            RenderContext ctx,
             float startTime,
             float endTime,
             float sampleStep,
             List<ParticleFrameCandidate> output,
-            Vector3 authoredRootPosition,
-            Quaternion authoredRootRotation,
-            double timeoutDeadline,
-            ref int peakLiveCount,
-            ref bool hasCoverageFallback,
-            ref ParticleFrameCandidate coverageFallback)
+            ScanState scan)
         {
             if (output == null)
-                return;
+                yield break;
 
             float clampedStart = Mathf.Max(0f, startTime);
             float clampedEnd = Mathf.Max(clampedStart, endTime);
             if (clampedEnd - clampedStart <= 0.0001f)
-                return;
+                yield break;
 
             float step = Mathf.Max(1f / 1000f, sampleStep);
 
-            ResetSimulation(systems, instance, needsMotion, authoredRootPosition, authoredRootRotation);
-            float elapsed = 0f;
-            bool firstStep = true;
-
+            ResetSimulation(ctx);
             if (clampedStart > 0f)
-            {
-                AdvanceSimulationTo(
-                    systems,
-                    instance,
-                    needsMotion,
-                    clampedStart,
-                    authoredRootPosition,
-                    authoredRootRotation,
-                    timeoutDeadline,
-                    ref elapsed,
-                    ref firstStep);
-            }
+                yield return AdvanceSimulationRoutine(ctx, clampedStart);
 
-            while (elapsed < clampedEnd - 0.0001f)
+            while (ctx.Elapsed < clampedEnd - 0.0001f)
             {
-                ThrowIfRenderTimedOut(timeoutDeadline);
-                float targetTime = Mathf.Min(clampedEnd, elapsed + step);
-                AdvanceSimulationTo(
-                    systems,
-                    instance,
-                    needsMotion,
-                    targetTime,
-                    authoredRootPosition,
-                    authoredRootRotation,
-                    timeoutDeadline,
-                    ref elapsed,
-                    ref firstStep);
+                yield return null;
+                AdvanceSimulationTo(ctx, Mathf.Min(clampedEnd, ctx.Elapsed + step));
 
-                int liveCount = CountLiveParticles(systems);
+                int liveCount = CountLiveParticles(ctx.Systems);
                 if (liveCount <= 0)
                     continue;
 
-                if (liveCount > peakLiveCount)
-                    peakLiveCount = liveCount;
+                if (liveCount > scan.PeakLiveCount)
+                    scan.PeakLiveCount = liveCount;
 
-                Bounds bounds = ComputeVisualBounds(systems, timeoutDeadline);
-                FrameCamera(camera, null, bounds, needsMotion, applyTargetFill: false);
-                EstimateVisibilityMetrics(camera, bounds, out float coverage, out float inViewRatio, out float centerBias);
+                Bounds bounds = ComputeVisualBounds(ctx.Systems);
+                FrameCamera(ctx.Camera, null, bounds, ctx.NeedsMotion, applyTargetFill: false);
+                EstimateVisibilityMetrics(ctx.Camera, bounds, out float coverage, out float inViewRatio, out float centerBias);
 
                 ParticleFrameCandidate candidate = new ParticleFrameCandidate(
-                    elapsed,
+                    ctx.Elapsed,
                     score: 0f,
                     bounds,
                     liveCount,
@@ -647,19 +529,12 @@ namespace NoodleHammer.PreviewForge.Editor
 
                 output.Add(candidate);
 
-                if (!hasCoverageFallback
-                    || coverage > coverageFallback.Coverage
-                    || (Mathf.Approximately(coverage, coverageFallback.Coverage) && inViewRatio > coverageFallback.InViewRatio))
+                if (!scan.HasCoverageFallback
+                    || coverage > scan.CoverageFallback.Coverage
+                    || (Mathf.Approximately(coverage, scan.CoverageFallback.Coverage) && inViewRatio > scan.CoverageFallback.InViewRatio))
                 {
-                    coverageFallback = new ParticleFrameCandidate(
-                        elapsed,
-                        score: 0f,
-                        bounds,
-                        liveCount,
-                        coverage,
-                        inViewRatio,
-                        centerBias);
-                    hasCoverageFallback = true;
+                    scan.CoverageFallback = candidate;
+                    scan.HasCoverageFallback = true;
                 }
             }
         }
@@ -684,42 +559,22 @@ namespace NoodleHammer.PreviewForge.Editor
             return found;
         }
 
-        private static bool TrySampleCandidateAtTime(
-            ParticleSystem[] systems,
-            GameObject instance,
-            Camera camera,
-            bool needsMotion,
-            float sampleTime,
-            Vector3 authoredRootPosition,
-            Quaternion authoredRootRotation,
-            double timeoutDeadline,
-            out ParticleFrameCandidate candidate)
+        private static IEnumerator SampleCandidateAtTimeRoutine(RenderContext ctx, float sampleTime, CandidateResult result)
         {
-            candidate = default;
+            result.Found = false;
             float clampedTime = Mathf.Max(0f, sampleTime);
 
-            ResetSimulation(systems, instance, needsMotion, authoredRootPosition, authoredRootRotation);
-            float elapsed = 0f;
-            bool firstStep = true;
-            AdvanceSimulationTo(
-                systems,
-                instance,
-                needsMotion,
-                clampedTime,
-                authoredRootPosition,
-                authoredRootRotation,
-                timeoutDeadline,
-                ref elapsed,
-                ref firstStep);
+            ResetSimulation(ctx);
+            yield return AdvanceSimulationRoutine(ctx, clampedTime);
 
-            int liveCount = CountLiveParticles(systems);
+            int liveCount = CountLiveParticles(ctx.Systems);
             if (liveCount <= 0)
-                return false;
+                yield break;
 
-            Bounds bounds = ComputeVisualBounds(systems, timeoutDeadline);
-            FrameCamera(camera, null, bounds, needsMotion, applyTargetFill: false);
-            EstimateVisibilityMetrics(camera, bounds, out float coverage, out float inViewRatio, out float centerBias);
-            candidate = new ParticleFrameCandidate(
+            Bounds bounds = ComputeVisualBounds(ctx.Systems);
+            FrameCamera(ctx.Camera, null, bounds, ctx.NeedsMotion, applyTargetFill: false);
+            EstimateVisibilityMetrics(ctx.Camera, bounds, out float coverage, out float inViewRatio, out float centerBias);
+            result.Candidate = new ParticleFrameCandidate(
                 clampedTime,
                 score: 0f,
                 bounds,
@@ -727,7 +582,7 @@ namespace NoodleHammer.PreviewForge.Editor
                 coverage,
                 inViewRatio,
                 centerBias);
-            return true;
+            result.Found = true;
         }
 
         private static List<float> SelectTopRefineSeedTimes(List<ParticleFrameCandidate> coarseCandidates, int maxSeeds)
@@ -839,65 +694,41 @@ namespace NoodleHammer.PreviewForge.Editor
             return timeline;
         }
 
-        private static float FindFirstVisibleTime(
-            ParticleSystem[] systems,
-            GameObject instance,
-            Camera camera,
-            bool needsMotion,
-            float scanMax,
-            Vector3 authoredRootPosition,
-            Quaternion authoredRootRotation,
-            double timeoutDeadline,
-            out Bounds visibleBounds)
+        private static IEnumerator FindFirstVisibleRoutine(RenderContext ctx, float scanMax, CandidateResult result)
         {
-            visibleBounds = default;
-            ResetSimulation(systems, instance, needsMotion, authoredRootPosition, authoredRootRotation);
-            float elapsed = 0f;
-            bool firstStep = true;
+            result.Found = false;
+            ResetSimulation(ctx);
 
-            while (elapsed < scanMax - 0.0001f)
+            while (ctx.Elapsed < scanMax - 0.0001f)
             {
-                ThrowIfRenderTimedOut(timeoutDeadline);
-                float targetTime = Mathf.Min(scanMax, elapsed + FallbackStep);
-                AdvanceSimulationTo(
-                    systems,
-                    instance,
-                    needsMotion,
-                    targetTime,
-                    authoredRootPosition,
-                    authoredRootRotation,
-                    timeoutDeadline,
-                    ref elapsed,
-                    ref firstStep);
+                yield return null;
+                AdvanceSimulationTo(ctx, Mathf.Min(scanMax, ctx.Elapsed + FallbackStep));
 
-                int liveCount = CountLiveParticles(systems);
+                int liveCount = CountLiveParticles(ctx.Systems);
                 if (liveCount <= 0)
                     continue;
 
-                Bounds bounds = ComputeVisualBounds(systems, timeoutDeadline);
-                FrameCamera(camera, null, bounds, needsMotion, applyTargetFill: false);
-                EstimateVisibilityMetrics(camera, bounds, out float coverage, out _, out _);
+                Bounds bounds = ComputeVisualBounds(ctx.Systems);
+                FrameCamera(ctx.Camera, null, bounds, ctx.NeedsMotion, applyTargetFill: false);
+                EstimateVisibilityMetrics(ctx.Camera, bounds, out float coverage, out _, out _);
                 if (coverage > 0.0001f)
                 {
-                    visibleBounds = bounds;
-                    return elapsed;
+                    result.Candidate = new ParticleFrameCandidate(ctx.Elapsed, 0f, bounds, liveCount, coverage, 0f, 0f);
+                    result.Found = true;
+                    yield break;
                 }
             }
-
-            return -1f;
         }
 
-        private static Texture2D RenderCurrentFrame(
-            PreviewRenderUtility preview,
-            Renderer[] renderers,
-            IReadOnlyList<bool> rendererEnabledStates,
-            int thumbnailSize,
-            float frameTime,
-            double timeoutDeadline)
+        #endregion
+
+        private static Texture2D RenderCurrentFrame(RenderContext ctx, int thumbnailSize, float frameTime)
         {
+            PreviewRenderUtility preview = ctx.Preview;
+            Renderer[] renderers = ctx.Renderers;
+            IReadOnlyList<bool> rendererEnabledStates = ctx.RendererStates;
             using (PreviewRenderCompatibilityUtility.PushShaderTime(frameTime))
             {
-                ThrowIfRenderTimedOut(timeoutDeadline);
                 SyncWorldPositionShaderOffsets(renderers);
                 preview.camera.backgroundColor = PrefabThumbnailSettings.BackgroundColor;
                 preview.BeginPreview(new Rect(0f, 0f, thumbnailSize, thumbnailSize), GUIStyle.none);
@@ -916,7 +747,6 @@ namespace NoodleHammer.PreviewForge.Editor
                 RenderTexture previousActive = RenderTexture.active;
                 try
                 {
-                    ThrowIfRenderTimedOut(timeoutDeadline);
                     Graphics.Blit(result, captureRt);
                     RenderTexture.active = captureRt;
 
@@ -1025,13 +855,12 @@ namespace NoodleHammer.PreviewForge.Editor
             }
         }
 
-        private static void ResetSimulation(
-            ParticleSystem[] systems,
-            GameObject instance,
-            bool needsMotion,
-            Vector3 authoredRootPosition,
-            Quaternion authoredRootRotation)
+        private static void ResetSimulation(RenderContext ctx)
         {
+            ParticleSystem[] systems = ctx.Systems;
+            GameObject instance = ctx.Instance;
+            ctx.Elapsed = 0f;
+            ctx.FirstStep = true;
             for (int i = 0; i < systems.Length; i++)
             {
                 ParticleSystem ps = systems[i];
@@ -1045,49 +874,52 @@ namespace NoodleHammer.PreviewForge.Editor
             if (instance == null)
                 return;
 
-            if (needsMotion)
+            if (ctx.NeedsMotion)
             {
-                ApplyMotionPose(instance, 0f, authoredRootPosition, authoredRootRotation);
+                ApplyMotionPose(instance, 0f, ctx.RootPosition, ctx.RootRotation);
             }
             else
             {
-                instance.transform.position = authoredRootPosition;
-                instance.transform.rotation = authoredRootRotation;
+                instance.transform.position = ctx.RootPosition;
+                instance.transform.rotation = ctx.RootRotation;
             }
         }
 
-        private static void AdvanceSimulationTo(
-            ParticleSystem[] systems,
-            GameObject instance,
-            bool needsMotion,
-            float targetTime,
-            Vector3 authoredRootPosition,
-            Quaternion authoredRootRotation,
-            double timeoutDeadline,
-            ref float elapsed,
-            ref bool firstStep)
+        private static IEnumerator AdvanceSimulationRoutine(RenderContext ctx, float targetTime)
         {
-            while (elapsed < targetTime - 0.0001f)
+            while (ctx.Elapsed < targetTime - 0.0001f)
             {
-                ThrowIfRenderTimedOut(timeoutDeadline);
-                float dt = Mathf.Min(SimulationStep, targetTime - elapsed);
-                float nextElapsed = elapsed + dt;
-
-                if (needsMotion && instance != null)
-                    ApplyMotionPose(instance, nextElapsed, authoredRootPosition, authoredRootRotation);
-
-                for (int i = 0; i < systems.Length; i++)
-                {
-                    ParticleSystem ps = systems[i];
-                    if (ps == null)
-                        continue;
-
-                    ps.Simulate(dt, withChildren: false, restart: firstStep, fixedTimeStep: false);
-                }
-
-                elapsed = nextElapsed;
-                firstStep = false;
+                StepSimulation(ctx, targetTime);
+                yield return null;
             }
+        }
+
+        private static void AdvanceSimulationTo(RenderContext ctx, float targetTime)
+        {
+            while (ctx.Elapsed < targetTime - 0.0001f)
+                StepSimulation(ctx, targetTime);
+        }
+
+        private static void StepSimulation(RenderContext ctx, float targetTime)
+        {
+            float dt = Mathf.Min(SimulationStep, targetTime - ctx.Elapsed);
+            float nextElapsed = ctx.Elapsed + dt;
+
+            if (ctx.NeedsMotion && ctx.Instance != null)
+                ApplyMotionPose(ctx.Instance, nextElapsed, ctx.RootPosition, ctx.RootRotation);
+
+            ParticleSystem[] systems = ctx.Systems;
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem ps = systems[i];
+                if (ps == null)
+                    continue;
+
+                ps.Simulate(dt, withChildren: false, restart: ctx.FirstStep, fixedTimeStep: false);
+            }
+
+            ctx.Elapsed = nextElapsed;
+            ctx.FirstStep = false;
         }
 
         private static int CountLiveParticles(ParticleSystem[] systems)
@@ -1180,7 +1012,7 @@ namespace NoodleHammer.PreviewForge.Editor
             return builder.ToString();
         }
 
-        private static Bounds ComputeVisualBounds(ParticleSystem[] systems, double timeoutDeadline)
+        private static Bounds ComputeVisualBounds(ParticleSystem[] systems)
         {
             bool hasParticles = false;
             Bounds fullBounds = new Bounds(Vector3.zero, Vector3.zero);
@@ -1193,7 +1025,6 @@ namespace NoodleHammer.PreviewForge.Editor
 
             for (int i = 0; i < systems.Length; i++)
             {
-                ThrowIfRenderTimedOut(timeoutDeadline);
                 ParticleSystem ps = systems[i];
                 if (ps == null)
                     continue;
@@ -1201,9 +1032,6 @@ namespace NoodleHammer.PreviewForge.Editor
                 int count = ps.GetParticles(ParticleBuffer);
                 for (int j = 0; j < count; j++)
                 {
-                    if ((j & 63) == 0)
-                        ThrowIfRenderTimedOut(timeoutDeadline);
-
                     Vector3 position = ps.main.simulationSpace == ParticleSystemSimulationSpace.World
                         ? ParticleBuffer[j].position
                         : ps.transform.TransformPoint(ParticleBuffer[j].position);
@@ -1580,16 +1408,6 @@ namespace NoodleHammer.PreviewForge.Editor
             }
         }
 
-        private static double GetRenderTimeoutDeadline()
-        {
-            return EditorApplication.timeSinceStartup + PrefabThumbnailSettings.ParticleRenderTimeoutSeconds;
-        }
-
-        private static void ThrowIfRenderTimedOut(double timeoutDeadline)
-        {
-            if (EditorApplication.timeSinceStartup >= timeoutDeadline)
-                throw new ParticleThumbnailRenderTimeoutException();
-        }
 
     }
 }

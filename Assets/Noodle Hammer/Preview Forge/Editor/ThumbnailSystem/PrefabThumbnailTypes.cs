@@ -104,6 +104,12 @@ namespace NoodleHammer.PreviewForge.Editor
         Texture2D Render(string assetPath, PrefabThumbnailSurface surface);
     }
 
+    // Renderers whose work can be spread across editor updates. Render() stays available for synchronous callers.
+    internal interface IIncrementalPrefabThumbnailRenderer
+    {
+        PrefabThumbnailRenderJob BeginRender(string assetPath, PrefabThumbnailSurface surface);
+    }
+
     internal readonly struct ParticleFrameCandidate
     {
         public readonly float Time;

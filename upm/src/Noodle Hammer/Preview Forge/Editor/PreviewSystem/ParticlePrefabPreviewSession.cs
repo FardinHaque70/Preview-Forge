@@ -52,6 +52,9 @@ namespace NoodleHammer.PreviewForge.Editor
 		private const float FramingScanMaxSeconds = 2f;
 		private const float FramingScanStep = 1f / 60f;
 		private const float FramingBoundsPadding = 0.08f;
+		private const float FramingPercentile = 0.92f;
+		private const int MinFramingSamplesForTrim = 8;
+		private const int MaxFramingSamplesPerSystemFrame = 64;
 		private const float MotionDistanceBaseMultiplier = 1.5f;
 		private const float MinContainmentDistance = 0.3f;
 		private const float NonMotionFitDistanceScale = 0.8f;
@@ -69,6 +72,7 @@ namespace NoodleHammer.PreviewForge.Editor
 		private readonly List<Renderer> _renderers = new();
 		private readonly List<bool> _rendererInitialStates = new();
 		private static readonly ParticleSystem.Particle[] ParticleBuffer = new ParticleSystem.Particle[MaxParticleBuffer];
+		private static readonly List<Bounds> FramingSamples = new(4096);
 
 		private PreviewRenderUtility _preview;
 		private GameObject _previewRoot;
@@ -1296,20 +1300,19 @@ namespace NoodleHammer.PreviewForge.Editor
 			RestartInternal();
 		}
 
+		// Frames what is on screen most of the time rather than every particle that ever existed. Particle
+		// extents are pooled across the scan and the outer few percent are trimmed per axis, so a handful of
+		// huge, mostly transparent glow or shockwave quads no longer pushes the camera far away.
 		private bool TryBuildFramingBoundsFromScan(out Bounds scanBounds)
 		{
 			scanBounds = default;
 			bool hasBounds = false;
+			FramingSamples.Clear();
 
 			// Scan from the first possible emission so delayed effects still produce framing bounds.
 			float scanEnd = Mathf.Min(_earliestStartDelay + FramingScanMaxSeconds, Mathf.Max(0.0001f, _maxPlaybackTime));
 			RestartInternal();
-
-			if (TryComputeVisualBounds(out Bounds initialBounds))
-			{
-				scanBounds = initialBounds;
-				hasBounds = true;
-			}
+			CollectFramingSamples(ref scanBounds, ref hasBounds);
 
 			float elapsed = 0f;
 			int guard = 0;
@@ -1318,33 +1321,24 @@ namespace NoodleHammer.PreviewForge.Editor
 				float dt = Mathf.Min(FramingScanStep, scanEnd - elapsed);
 				SimulateStep(dt);
 				elapsed += dt;
-
-				if (!TryComputeVisualBounds(out Bounds frameBounds))
-					continue;
-
-				if (!hasBounds)
-				{
-					scanBounds = frameBounds;
-					hasBounds = true;
-				}
-				else
-				{
-					scanBounds.Encapsulate(frameBounds);
-				}
+				CollectFramingSamples(ref scanBounds, ref hasBounds);
 			}
 
 			if (!hasBounds)
 				return false;
 
+			if (TryBuildTrimmedBounds(FramingSamples, FramingPercentile, out Bounds trimmedBounds))
+				scanBounds = trimmedBounds;
+
+			FramingSamples.Clear();
 			scanBounds = EnsureMinimumBoundsExtent(scanBounds);
 			return true;
 		}
 
-		private bool TryComputeVisualBounds(out Bounds bounds)
+		// Adds this frame's particle extents to the pool (strided so dense effects stay cheap) and grows the
+		// untrimmed bounds, which remain the fallback when there are too few samples to trim.
+		private void CollectFramingSamples(ref Bounds fullBounds, ref bool hasBounds)
 		{
-			bounds = default;
-			bool hasParticles = false;
-
 			for (int i = 0; i < _particleSystems.Count; i++)
 			{
 				ParticleSystem ps = _particleSystems[i];
@@ -1352,9 +1346,11 @@ namespace NoodleHammer.PreviewForge.Editor
 					continue;
 
 				int count = ps.GetParticles(ParticleBuffer);
+				int stride = Mathf.Max(1, Mathf.CeilToInt(count / (float)MaxFramingSamplesPerSystemFrame));
+				bool worldSpace = ps.main.simulationSpace == ParticleSystemSimulationSpace.World;
 				for (int j = 0; j < count; j++)
 				{
-					Vector3 position = ps.main.simulationSpace == ParticleSystemSimulationSpace.World
+					Vector3 position = worldSpace
 						? ParticleBuffer[j].position
 						: ps.transform.TransformPoint(ParticleBuffer[j].position);
 
@@ -1362,22 +1358,54 @@ namespace NoodleHammer.PreviewForge.Editor
 					float diameter = Mathf.Max(size3.x, size3.y, size3.z, 0.01f);
 					Bounds particleBounds = new Bounds(position, Vector3.one * diameter);
 
-					if (!hasParticles)
+					if (!hasBounds)
 					{
-						bounds = particleBounds;
-						hasParticles = true;
+						fullBounds = particleBounds;
+						hasBounds = true;
 					}
 					else
 					{
-						bounds.Encapsulate(particleBounds);
+						fullBounds.Encapsulate(particleBounds);
 					}
+
+					if (j % stride == 0)
+						FramingSamples.Add(particleBounds);
 				}
 			}
+		}
 
-			if (!hasParticles)
+		internal static bool TryBuildTrimmedBounds(List<Bounds> samples, float percentile, out Bounds bounds)
+		{
+			bounds = default;
+			int count = samples?.Count ?? 0;
+			if (count < MinFramingSamplesForTrim)
 				return false;
 
-			bounds = EnsureMinimumBoundsExtent(bounds);
+			float trimFraction = (1f - Mathf.Clamp(percentile, 0.5f, 1f)) * 0.5f;
+			int trimCount = Mathf.Clamp(Mathf.CeilToInt(count * trimFraction), 0, (count - 1) / 2);
+			if (trimCount <= 0)
+				return false;
+
+			Vector3 min = default;
+			Vector3 max = default;
+			float[] axisValues = new float[count];
+			for (int axis = 0; axis < 3; axis++)
+			{
+				for (int i = 0; i < count; i++)
+					axisValues[i] = samples[i].min[axis];
+				Array.Sort(axisValues);
+				min[axis] = axisValues[trimCount];
+
+				for (int i = 0; i < count; i++)
+					axisValues[i] = samples[i].max[axis];
+				Array.Sort(axisValues);
+				max[axis] = axisValues[count - trimCount - 1];
+
+				if (max[axis] < min[axis])
+					return false;
+			}
+
+			bounds = new Bounds((min + max) * 0.5f, max - min);
 			return true;
 		}
 

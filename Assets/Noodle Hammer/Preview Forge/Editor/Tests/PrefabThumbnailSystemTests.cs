@@ -1118,6 +1118,7 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
                 PrefabThumbnailPersistentCache.SetCacheDirectoryOverrideForTests(null);
                 PrefabThumbnailPersistentCache.ResetCachedDiskStatsForTests();
                 PrefabThumbnailSettings.ShutdownForPlayModeTransition();
+                RestoreLiveThumbnailService();
                 if (Directory.Exists(cacheDirectory))
                     Directory.Delete(cacheDirectory, true);
             }
@@ -1154,7 +1155,8 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
                 PrefabThumbnailService.EnterPlayModeReadOnly();
 
                 Assert.That(PrefabThumbnailService.IsReadOnlyDuringPlayModeForTests(), Is.True);
-                Assert.That(PrefabThumbnailService.GetMemoryCacheEntryCountForTests(), Is.EqualTo(0));
+                Assert.That(PrefabThumbnailService.GetMemoryCacheEntryCountForTests(), Is.EqualTo(1));
+                PrefabThumbnailService.ClearMemoryCache();
                 Assert.That(PrefabThumbnailService.IsProjectWindowHookRegisteredForTests(), Is.True);
                 Assert.That(PrefabThumbnailService.IsEditorUpdateHookRegisteredForTests(), Is.False);
                 Assert.That(PrefabThumbnailService.GetPendingPersistentLoadCountForTests(), Is.EqualTo(0));
@@ -1170,9 +1172,127 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
                 PrefabThumbnailPersistentCache.SetCacheDirectoryOverrideForTests(null);
                 PrefabThumbnailPersistentCache.ResetCachedDiskStatsForTests();
                 PrefabThumbnailSettings.ShutdownForPlayModeTransition();
+                RestoreLiveThumbnailService();
                 if (Directory.Exists(cacheDirectory))
                     Directory.Delete(cacheDirectory, true);
             }
+        }
+
+        [Test]
+        public void RenderJob_ResumesAcrossStepsAndHandsOverResult()
+        {
+            Texture2D produced = null;
+            int cleanups = 0;
+            PrefabThumbnailRenderJob job = new PrefabThumbnailRenderJob(
+                CountingRoutine(5, () => produced = CreateFilledTexture(2, 2, Color.red)),
+                () => produced,
+                () => cleanups++,
+                timeoutSeconds: 60.0,
+                onTimedOut: null);
+
+            int steps = 0;
+            while (!job.Step(0.0))
+                steps++;
+
+            Assert.That(steps, Is.GreaterThan(1), "A zero-length slice should stop at every checkpoint.");
+            Texture2D result = job.TakeResult();
+            Assert.That(result, Is.Not.Null);
+            Assert.That(cleanups, Is.EqualTo(1));
+
+            job.Dispose();
+            Assert.That(result != null, Is.True, "Disposing must not destroy a texture the caller took.");
+            Object.DestroyImmediate(result);
+        }
+
+        [Test]
+        public void RenderJob_TimeoutCountsWorkAndCleansUp()
+        {
+            bool timedOut = false;
+            int cleanups = 0;
+            PrefabThumbnailRenderJob job = new PrefabThumbnailRenderJob(
+                EndlessRoutine(),
+                () => null,
+                () => cleanups++,
+                timeoutSeconds: 0.0,
+                onTimedOut: () => timedOut = true);
+
+            Assert.That(job.Step(1.0), Is.True);
+            Assert.That(timedOut, Is.True);
+            Assert.That(cleanups, Is.EqualTo(1));
+            Assert.That(job.TakeResult(), Is.Null);
+        }
+
+        [Test]
+        public void RenderJob_DisposeMidwayRunsRoutineFinallyAndCleanupOnce()
+        {
+            bool finallyRan = false;
+            int cleanups = 0;
+            PrefabThumbnailRenderJob job = new PrefabThumbnailRenderJob(
+                NestedRoutineWithFinally(() => finallyRan = true),
+                () => null,
+                () => cleanups++,
+                timeoutSeconds: 60.0,
+                onTimedOut: null);
+
+            Assert.That(job.Step(0.0), Is.False);
+            job.Dispose();
+            job.Dispose();
+
+            Assert.That(finallyRan, Is.True);
+            Assert.That(cleanups, Is.EqualTo(1));
+            Assert.That(job.IsDone, Is.True);
+        }
+
+        private static IEnumerator CountingRoutine(int checkpoints, Action onFinished)
+        {
+            for (int i = 0; i < checkpoints; i++)
+                yield return null;
+
+            onFinished();
+        }
+
+        private static IEnumerator EndlessRoutine()
+        {
+            while (true)
+                yield return null;
+        }
+
+        private static IEnumerator NestedRoutineWithFinally(Action onFinally)
+        {
+            try
+            {
+                yield return EndlessRoutine();
+            }
+            finally
+            {
+                onFinally();
+            }
+        }
+
+        [Test]
+        public void PreviewFraming_TrimmedBoundsIgnoreRareHugeParticles()
+        {
+            var samples = new System.Collections.Generic.List<Bounds>();
+            for (int i = 0; i < 100; i++)
+                samples.Add(new Bounds(new Vector3((i % 10) * 0.1f, (i / 10) * 0.1f, 0f), Vector3.one * 0.2f));
+
+            // Two faint full-screen quads, like a glow and a shockwave mesh.
+            samples.Add(new Bounds(Vector3.zero, Vector3.one * 50f));
+            samples.Add(new Bounds(Vector3.zero, Vector3.one * 20f));
+
+            Assert.That(ParticlePrefabPreviewSession.TryBuildTrimmedBounds(samples, 0.92f, out Bounds trimmed), Is.True);
+            Assert.That(trimmed.size.x, Is.LessThan(2f));
+            Assert.That(trimmed.size.y, Is.LessThan(2f));
+
+            Assert.That(ParticlePrefabPreviewSession.TryBuildTrimmedBounds(samples.GetRange(0, 4), 0.92f, out _), Is.False,
+                "Too few samples to trim should fall back to the full bounds.");
+        }
+
+        // Lifecycle tests shut the shared service down; bring it back so the open editor keeps drawing thumbnails.
+        private static void RestoreLiveThumbnailService()
+        {
+            if (!EditorApplication.isPlayingOrWillChangePlaymode)
+                PrefabThumbnailService.InitializeForEditMode();
         }
 
         private static Texture2D CreateFilledTexture(int width, int height, Color color)
