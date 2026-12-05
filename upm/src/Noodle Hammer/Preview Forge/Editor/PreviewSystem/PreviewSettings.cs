@@ -216,52 +216,33 @@ namespace NoodleHammer.PreviewForge.Editor
 
 	internal static class PreviewSettingsProvider
 	{
-		private const string SettingsPath = "Project/Preview Forge/Prefab Preview";
+		internal const string SettingsPath = PreviewForgeSettingsGUI.RootSettingsPath + "/Prefab Preview";
+		private const string SessionKeyPrefix = "NoodleHammer.PreviewForge.PreviewSettings.";
 
 		#region Tab Navigation
 		private enum SettingsTab
 		{
-			Common = 0,
+			General = 0,
 			Lighting = 1,
-			DefaultEnabledState = 2,
-			Grid = 3,
+			Viewport = 2,
 		}
 
 		private static readonly string[] MainTabTitles =
 		{
-			"Common",
+			"General",
 			"Lighting",
-			"Default Enabled State",
-			"Grid",
+			"Viewport",
 		};
 		#endregion
 
 		private static Vector2 SettingsScroll;
-		private static SettingsTab SelectedTab = SettingsTab.Common;
-		private static GUIStyle CenteredSectionHeaderStyle;
-		private static readonly string[] ParticlePreviewSystemIcons =
-		{
-			"d_ParticleSystem Icon",
-			"ParticleSystem Icon",
-		};
-		private static readonly string[] PrefabPreviewSystemIcons =
-		{
-			"d_Prefab Icon",
-			"Prefab Icon",
-		};
-		private static readonly string[] SpritePrefabPreviewSystemIcons =
-		{
-			"d_SpriteRenderer Icon",
-			"SpriteRenderer Icon",
-		};
-		private static readonly string[] ModelImporterPreviewSystemIcons =
-		{
-			"d_Mesh Icon",
-			"Mesh Icon",
-		};
+		private static readonly string[] ParticlePreviewSystemIcons = { "d_ParticleSystem Icon", "ParticleSystem Icon" };
+		private static readonly string[] PrefabPreviewSystemIcons = { "d_Prefab Icon", "Prefab Icon" };
+		private static readonly string[] SpritePrefabPreviewSystemIcons = { "d_SpriteRenderer Icon", "SpriteRenderer Icon" };
+		private static readonly string[] ModelImporterPreviewSystemIcons = { "d_Mesh Icon", "Mesh Icon" };
 
 		#region Serialized Property Names
-		private const string EnabledPropertyName = "enabled";
+		internal const string EnabledPropertyName = "enabled";
 		private const string ActivePropertyName = "active";
 		private const string RefreshFpsPropertyName = "refreshFps";
 		private const string OrbitSmoothingPropertyName = "orbitSmoothing";
@@ -304,7 +285,7 @@ namespace NoodleHammer.PreviewForge.Editor
 		private const string ModelRimLightIntensityPropertyName = "modelRimLightIntensity";
 		private const string ModelRimLightRotationPropertyName = "modelRimLightRotation";
 		private const string ModelRimLightColorPropertyName = "modelRimLightColor";
-		private const string EnableDiagnosticsPropertyName = "enableDiagnostics";
+		internal const string EnableDiagnosticsPropertyName = "enableDiagnostics";
 		#endregion
 
 		[SettingsProvider]
@@ -318,9 +299,15 @@ namespace NoodleHammer.PreviewForge.Editor
 				{
 					"particle",
 					"model",
+					"sprite",
 					"preview",
 					"prefab",
-					"harmony",
+					"lighting",
+					"skybox",
+					"matcap",
+					"grid",
+					"turntable",
+					"toolbar",
 				},
 			};
 		}
@@ -336,351 +323,174 @@ namespace NoodleHammer.PreviewForge.Editor
 			PreviewSettingsStorage storage = PreviewSettingsStorage.instance;
 			SerializedObject serializedObject = ProjectSettingsUndoUtility.CreateSerializedObject(storage, () => SaveAndNotify(storage));
 
-			DrawEnabledToggle(serializedObject);
-			if (!serializedObject.FindProperty(EnabledPropertyName).boolValue)
+			SettingsScroll = EditorGUILayout.BeginScrollView(SettingsScroll, false, false);
+			using (PreviewForgeSettingsGUI.Page())
 			{
-				ProjectSettingsUndoUtility.ApplyModifiedProperties(serializedObject);
-				return;
+				SerializedProperty enabledProperty = serializedObject.FindProperty(EnabledPropertyName);
+				PreviewForgeSettingsGUI.MasterToggle(enabledProperty, "Enable Inspector Previews", "Turn all Preview Forge Inspector previews on or off for this project.");
+
+				using (new EditorGUI.DisabledScope(!enabledProperty.boolValue))
+				{
+					SettingsTab selectedTab = (SettingsTab) PreviewForgeSettingsGUI.Tabs(SessionKeyPrefix + "Tab", MainTabTitles);
+					switch (selectedTab)
+					{
+						case SettingsTab.Lighting:
+							DrawLightingTab(serializedObject);
+							break;
+						case SettingsTab.Viewport:
+							DrawViewportTab(serializedObject);
+							break;
+						default:
+							DrawGeneralTab(serializedObject);
+							break;
+					}
+				}
+
+				if (PreviewForgeSettingsGUI.ResetFooter("Reset all Prefab Preview settings to their default values."))
+					ConfirmAndReset(storage);
 			}
 
-			SettingsScroll = EditorGUILayout.BeginScrollView(SettingsScroll, false, false);
-			DrawMainTabs();
-			EditorGUILayout.Space(6f);
-			DrawSelectedTab(serializedObject);
-			// DrawSectionCard("Motion Assist", () =>
-			// {
-			// 	storage.motionPadding = EditorGUILayout.Slider(
-			// 		new GUIContent("Motion Padding", "Extra framing margin when motion simulation is used."),
-			// 		storage.motionPadding,
-			// 		PreviewSettings.MinMotionPadding,
-			// 		PreviewSettings.MaxMotionPadding);
-			// 	storage.motionRadius = EditorGUILayout.Slider(
-			// 		new GUIContent("Motion Radius", "Radius of deterministic motion path for world-space movement previews."),
-			// 		storage.motionRadius,
-			// 		PreviewSettings.MinMotionRadius,
-			// 		PreviewSettings.MaxMotionRadius);
-			// 	storage.motionSpeed = EditorGUILayout.Slider(
-			// 		new GUIContent("Motion Speed", "Speed of deterministic motion path during preview simulation."),
-			// 		storage.motionSpeed,
-			// 		PreviewSettings.MinMotionSpeed,
-			// 		PreviewSettings.MaxMotionSpeed);
-			// });
-
 			EditorGUILayout.EndScrollView();
-			EditorGUILayout.Space(8f);
-			DrawBottomActionsPanel(storage);
 			ProjectSettingsUndoUtility.ApplyModifiedProperties(serializedObject);
 		}
 		#endregion
 
 		#region Tab Content
-		private static void DrawEnabledToggle(SerializedObject serializedObject)
+		private static void DrawGeneralTab(SerializedObject serializedObject)
 		{
-			using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
+			PreviewForgeSettingsGUI.Card("Use Preview Forge For", () =>
 			{
-				SerializedProperty activeProperty = serializedObject.FindProperty(EnabledPropertyName);
-				bool active = EditorGUILayout.Toggle(activeProperty.boolValue, GUILayout.Width(18f));
-				if (active != activeProperty.boolValue)
-					activeProperty.boolValue = active;
-
-				EditorGUILayout.LabelField(
-					new GUIContent("Enable Prefab Previews", "Turn all custom prefab and 3D asset previews on or off for this project."),
-					EditorStyles.boldLabel);
-			}
-		}
-
-		private static void DrawMainTabs()
-		{
-			int selected = GUILayout.Toolbar((int) SelectedTab, MainTabTitles);
-			if (selected != (int) SelectedTab)
-			{
-				SelectedTab = (SettingsTab) selected;
-				GUI.FocusControl(null);
-			}
-		}
-
-		private static void DrawSelectedTab(SerializedObject serializedObject)
-		{
-			switch (SelectedTab)
-			{
-				case SettingsTab.Common:
-					DrawCommonTab(serializedObject);
-					break;
-				case SettingsTab.Lighting:
-					DrawLightingTab(serializedObject);
-					break;
-				case SettingsTab.DefaultEnabledState:
-					DrawDefaultEnabledStateTab(serializedObject);
-					break;
-				case SettingsTab.Grid:
-					DrawGridTab(serializedObject);
-					break;
-				default:
-					DrawCommonTab(serializedObject);
-					break;
-			}
-		}
-
-		private static void DrawCommonTab(SerializedObject serializedObject)
-		{
-			DrawSectionCard("Custom Preview Systems", () =>
-			{
-				DrawIconToggleLeft(
+				PreviewForgeSettingsGUI.IconToggle(
 					serializedObject.FindProperty(ActivePropertyName),
-					"Draw Particle Prefab Custom Preview",
-					"Enable custom preview rendering for particle prefabs.",
+					"Particle Prefabs",
+					"Replace the Inspector preview of particle system prefabs.",
 					ParticlePreviewSystemIcons);
-				DrawIconToggleLeft(
+				PreviewForgeSettingsGUI.IconToggle(
 					serializedObject.FindProperty(ModelPreviewActivePropertyName),
-					"Draw Normal Prefab Custom Preview",
-					"Enable custom preview rendering for non-particle prefabs that use mesh/skinned renderers.",
+					"Mesh Prefabs",
+					"Replace the Inspector preview of prefabs that use Mesh or Skinned Mesh renderers.",
 					PrefabPreviewSystemIcons);
-				DrawIconToggleLeft(
+				PreviewForgeSettingsGUI.IconToggle(
 					serializedObject.FindProperty(SpritePrefabPreviewActivePropertyName),
-					"Draw Sprite Prefab Custom Preview",
-					"Enable custom preview rendering for sprite-based world-space prefabs.",
+					"Sprite Prefabs",
+					"Replace the Inspector preview of sprite-based world-space prefabs.",
 					SpritePrefabPreviewSystemIcons);
-				DrawIconToggleLeft(
+				PreviewForgeSettingsGUI.IconToggle(
 					serializedObject.FindProperty(ModelImporterPreviewActivePropertyName),
-					"Draw 3D File (FBX/BLEND) Asset Custom Preview",
-					"Enable custom preview rendering for imported 3D model assets when the Model tab is active.",
+					"3D Model Files (FBX, Blend, …)",
+					"Replace the Inspector preview of imported 3D model files while the importer's Model tab is open.",
 					ModelImporterPreviewSystemIcons);
+			}, "Choose which asset types get the Preview Forge Inspector preview. Unchecked types use Unity's default preview.");
+
+			PreviewForgeSettingsGUI.Card("Playback", () =>
+			{
+				PreviewForgeSettingsGUI.IntSlider(serializedObject.FindProperty(RefreshFpsPropertyName), "Preview FPS", "How often a visible preview redraws. Lower values use less editor time.", PreviewSettings.MinRefreshFps, PreviewSettings.MaxRefreshFps);
 			});
 
-			DrawSectionCard("Playback", () =>
+			PreviewForgeSettingsGUI.Card("Camera Controls", () =>
 			{
-				DrawIntSlider(serializedObject.FindProperty(RefreshFpsPropertyName), "Preview FPS", "Preview update rate while the preview is visible.", PreviewSettings.MinRefreshFps, PreviewSettings.MaxRefreshFps);
+				PreviewForgeSettingsGUI.SliderWithFallback(serializedObject.FindProperty(OrbitSmoothingPropertyName), "Orbit Smoothing", "How softly the camera follows orbit drags. Higher values feel smoother.", PreviewSettings.MinOrbitSmoothing, PreviewSettings.MaxOrbitSmoothing, PreviewSettings.D_OrbitSmoothing);
+				PreviewForgeSettingsGUI.SliderWithFallback(serializedObject.FindProperty(ZoomSmoothingPropertyName), "Zoom Smoothing", "How softly the camera follows zoom input. Higher values feel smoother.", PreviewSettings.MinZoomSmoothing, PreviewSettings.MaxZoomSmoothing, PreviewSettings.D_ZoomSmoothing);
+				PreviewForgeSettingsGUI.SliderWithFallback(serializedObject.FindProperty(PanSmoothingPropertyName), "Pan Smoothing", "How softly the camera follows pan drags. Higher values feel smoother.", PreviewSettings.MinPanSmoothing, PreviewSettings.MaxPanSmoothing, PreviewSettings.D_PanSmoothing);
 			});
 
-			DrawSectionCard("Color", () =>
+			PreviewForgeSettingsGUI.Card("Toolbar", () =>
 			{
-				DrawColorField(serializedObject.FindProperty(BackgroundColorPropertyName), "Background Color", "Background color behind custom prefab preview rendering.");
-				SerializedProperty toolbarColorPresetProperty = serializedObject.FindProperty(ToolbarColorPresetPropertyName);
-				if (!Enum.IsDefined(typeof(PreviewToolbarColorPreset), toolbarColorPresetProperty.intValue))
-					toolbarColorPresetProperty.intValue = (int) PreviewSettings.D_ToolbarColorPreset;
-				DrawEnumPopup(toolbarColorPresetProperty, typeof(PreviewToolbarColorPreset), "Toolbar Color Preset", "Temporary active-toolbar color preset while we evaluate final branding.");
-				DrawFloatSliderWithFallback(serializedObject.FindProperty(ToolbarHeightPropertyName), "Toolbar Height", "Shared height for particle and model preview toolbars. Button and scrubber sizes scale automatically.", PreviewSettings.MinToolbarHeight, PreviewSettings.MaxToolbarHeight, PreviewSettings.D_ToolbarHeight);
-			});
-
-			DrawSectionCard("Interaction", () =>
-			{
-				DrawFloatSliderWithFallback(serializedObject.FindProperty(OrbitSmoothingPropertyName), "Orbit Smoothing", "Smoothing strength for orbit rotation input. Higher values feel softer.", PreviewSettings.MinOrbitSmoothing, PreviewSettings.MaxOrbitSmoothing, PreviewSettings.D_OrbitSmoothing);
-				DrawFloatSliderWithFallback(serializedObject.FindProperty(ZoomSmoothingPropertyName), "Zoom Smoothing", "Smoothing strength for zoom input. Higher values feel softer.", PreviewSettings.MinZoomSmoothing, PreviewSettings.MaxZoomSmoothing, PreviewSettings.D_ZoomSmoothing);
-				DrawFloatSliderWithFallback(serializedObject.FindProperty(PanSmoothingPropertyName), "Pan Smoothing", "Smoothing strength for panning input. Higher values feel softer.", PreviewSettings.MinPanSmoothing, PreviewSettings.MaxPanSmoothing, PreviewSettings.D_PanSmoothing);
+				PreviewForgeSettingsGUI.EnumPopup(serializedObject.FindProperty(ToolbarColorPresetPropertyName), "Accent Color", "Highlight color for active toolbar buttons.", PreviewSettings.D_ToolbarColorPreset);
+				PreviewForgeSettingsGUI.SliderWithFallback(serializedObject.FindProperty(ToolbarHeightPropertyName), "Height", "Height of the preview toolbar. Buttons and the timeline scale with it.", PreviewSettings.MinToolbarHeight, PreviewSettings.MaxToolbarHeight, PreviewSettings.D_ToolbarHeight);
 			});
 		}
 
 		private static void DrawLightingTab(SerializedObject serializedObject)
 		{
-			DrawSectionCard("Environment", () =>
+			PreviewForgeSettingsGUI.Card("Environment", () =>
 			{
-				SerializedProperty modelSkyboxMaterialProperty = serializedObject.FindProperty(ModelSkyboxMaterialPropertyName);
-				Material displayedMaterial = modelSkyboxMaterialProperty.objectReferenceValue as Material;
-				if (displayedMaterial == null)
-					displayedMaterial = PreviewSkyboxAssets.TryLoadDefaultSkyboxMaterial();
-
-				UnityEngine.Object selectedMaterial = EditorGUILayout.ObjectField(
-					new GUIContent("Skybox Material", "Material used by model preview skybox."),
-					displayedMaterial,
-					typeof(Material),
-					false);
-				if (selectedMaterial != modelSkyboxMaterialProperty.objectReferenceValue)
-					modelSkyboxMaterialProperty.objectReferenceValue = selectedMaterial;
-
-				DrawMatcapPresetSelector(
-					serializedObject.FindProperty(ModelMatcapPresetPropertyName),
-					"Matcap Style",
-					"Texture used by the Matcap visual mode in model preview.");
-
-				DrawHdrColorField(serializedObject.FindProperty(ModelAmbientLightColorPropertyName), "Ambient (HDR)", "Shared ambient lighting color used by model and particle preview when lights are enabled.");
+				PreviewForgeSettingsGUI.Toggle(serializedObject.FindProperty(ModelDefaultSkyboxEnabledPropertyName), "Show Skybox by Default", "Whether the Skybox toolbar toggle starts on when a preview opens.");
+				DrawSkyboxMaterialField(serializedObject.FindProperty(ModelSkyboxMaterialPropertyName));
+				PreviewForgeSettingsGUI.ColorField(serializedObject.FindProperty(ModelAmbientLightColorPropertyName), "Ambient Light", "Ambient light color (HDR) shared by model and particle previews when lighting is on.", hdr: true);
+				EditorGUILayout.Space(4f);
+				DrawMatcapPresetSelector(serializedObject.FindProperty(ModelMatcapPresetPropertyName), "Matcap Style", "Texture used by the Matcap view mode in model previews.");
 			});
 
-			DrawSectionCard("Directional Light", () =>
+			PreviewForgeSettingsGUI.Card("Lights", () =>
 			{
-				DrawToggle(serializedObject.FindProperty(ModelSunLightEnabledPropertyName), "Enabled", "Enable sunlight in model preview.");
-				DrawColorField(serializedObject.FindProperty(ModelSunLightColorPropertyName), "Color", "Color of the sunlight directional light.");
-				DrawFloatSlider(serializedObject.FindProperty(ModelSunLightIntensityPropertyName), "Intensity", "Intensity of the sunlight directional light.", PreviewSettings.MinModelLightIntensity, PreviewSettings.MaxModelLightIntensity);
-				DrawFloatSlider(serializedObject.FindProperty(ModelSunLightShadowStrengthPropertyName), "Shadow Strength", "How dark sunlight shadows appear.", PreviewSettings.MinModelShadowStrength, PreviewSettings.MaxModelShadowStrength);
-				DrawVector2Field(serializedObject.FindProperty(ModelSunLightRotationPropertyName), "Rotation", "Sunlight rotation as Yaw/Pitch in degrees.");
+				PreviewForgeSettingsGUI.Toggle(serializedObject.FindProperty(ModelDefaultLightRotationGizmosEnabledPropertyName), "Show Light Gizmos by Default", "Whether light rotation gizmos start visible when a model preview opens.");
+			}, "Directional lights used by model previews. Rotation is yaw and pitch in degrees.");
+
+			PreviewForgeSettingsGUI.ToggleFoldoutCard(SessionKeyPrefix + "Sun", serializedObject.FindProperty(ModelSunLightEnabledPropertyName), "Sun Light", "Main directional light. The only light that casts shadows.", () =>
+			{
+				PreviewForgeSettingsGUI.ColorField(serializedObject.FindProperty(ModelSunLightColorPropertyName), "Color", "Sun light color.");
+				PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(ModelSunLightIntensityPropertyName), "Intensity", "Sun light intensity.", PreviewSettings.MinModelLightIntensity, PreviewSettings.MaxModelLightIntensity);
+				PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(ModelSunLightShadowStrengthPropertyName), "Shadow Strength", "How dark sun shadows appear.", PreviewSettings.MinModelShadowStrength, PreviewSettings.MaxModelShadowStrength);
+				PreviewForgeSettingsGUI.YawPitch(serializedObject.FindProperty(ModelSunLightRotationPropertyName), "Sun light direction in degrees.");
 			});
 
-			DrawSectionCard("Key Light", () =>
+			PreviewForgeSettingsGUI.ToggleFoldoutCard(SessionKeyPrefix + "Key", serializedObject.FindProperty(ModelKeyLightEnabledPropertyName), "Key Light", "Secondary light that adds shape from another angle.", () =>
 			{
-				DrawToggle(serializedObject.FindProperty(ModelKeyLightEnabledPropertyName), "Enabled", "Enable key light in model preview.");
-				DrawFloatSlider(serializedObject.FindProperty(ModelKeyLightIntensityPropertyName), "Intensity", "Key directional light intensity.", PreviewSettings.MinModelLightIntensity, PreviewSettings.MaxModelLightIntensity);
-				DrawVector2Field(serializedObject.FindProperty(ModelKeyLightRotationPropertyName), "Rotation", "Key light rotation as Yaw/Pitch in degrees.");
+				PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(ModelKeyLightIntensityPropertyName), "Intensity", "Key light intensity.", PreviewSettings.MinModelLightIntensity, PreviewSettings.MaxModelLightIntensity);
+				PreviewForgeSettingsGUI.YawPitch(serializedObject.FindProperty(ModelKeyLightRotationPropertyName), "Key light direction in degrees.");
 			});
 
-			DrawSectionCard("Fill Light", () =>
+			PreviewForgeSettingsGUI.ToggleFoldoutCard(SessionKeyPrefix + "Fill", serializedObject.FindProperty(ModelFillLightEnabledPropertyName), "Fill Light", "Soft light that lifts dark areas.", () =>
 			{
-				DrawToggle(serializedObject.FindProperty(ModelFillLightEnabledPropertyName), "Enabled", "Enable fill light in model preview.");
-				DrawFloatSlider(serializedObject.FindProperty(ModelFillLightIntensityPropertyName), "Intensity", "Fill directional light intensity.", PreviewSettings.MinModelLightIntensity, PreviewSettings.MaxModelLightIntensity);
-				DrawVector2Field(serializedObject.FindProperty(ModelFillLightRotationPropertyName), "Rotation", "Fill light rotation as Yaw/Pitch in degrees.");
+				PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(ModelFillLightIntensityPropertyName), "Intensity", "Fill light intensity.", PreviewSettings.MinModelLightIntensity, PreviewSettings.MaxModelLightIntensity);
+				PreviewForgeSettingsGUI.YawPitch(serializedObject.FindProperty(ModelFillLightRotationPropertyName), "Fill light direction in degrees.");
 			});
 
-			DrawSectionCard("Rim Light", () =>
+			PreviewForgeSettingsGUI.ToggleFoldoutCard(SessionKeyPrefix + "Rim", serializedObject.FindProperty(ModelRimLightEnabledPropertyName), "Rim Light", "Back light that outlines the silhouette.", () =>
 			{
-				DrawToggle(serializedObject.FindProperty(ModelRimLightEnabledPropertyName), "Enabled", "Enable the optional rim light in model preview.");
-				DrawFloatSlider(serializedObject.FindProperty(ModelRimLightIntensityPropertyName), "Intensity", "Rim directional light intensity.", PreviewSettings.MinModelLightIntensity, PreviewSettings.MaxModelLightIntensity);
-				DrawVector2Field(serializedObject.FindProperty(ModelRimLightRotationPropertyName), "Rotation", "Rim light rotation as Yaw/Pitch in degrees.");
-				DrawColorField(serializedObject.FindProperty(ModelRimLightColorPropertyName), "Color", "Rim light color.");
+				PreviewForgeSettingsGUI.ColorField(serializedObject.FindProperty(ModelRimLightColorPropertyName), "Color", "Rim light color.");
+				PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(ModelRimLightIntensityPropertyName), "Intensity", "Rim light intensity.", PreviewSettings.MinModelLightIntensity, PreviewSettings.MaxModelLightIntensity);
+				PreviewForgeSettingsGUI.YawPitch(serializedObject.FindProperty(ModelRimLightRotationPropertyName), "Rim light direction in degrees.");
 			});
 		}
 
-		private static void DrawDefaultEnabledStateTab(SerializedObject serializedObject)
+		private static void DrawViewportTab(SerializedObject serializedObject)
 		{
-			DrawSectionCard("Default enabled state", () =>
+			PreviewForgeSettingsGUI.Card("Background", () =>
 			{
-				DrawToggle(serializedObject.FindProperty(ModelDefaultTurntableEnabledPropertyName), "Turntable", "Default state for the Turntable toggle.");
-				DrawToggle(serializedObject.FindProperty(ShowStatsEnabledPropertyName), "Show Stats", "Show stats overlays in model, sprite, and particle preview.");
-				DrawToggle(serializedObject.FindProperty(SharedBoundsRulerDefaultEnabledPropertyName), "Bounds Ruler", "Default state for the bounds ruler toggle in model and sprite preview.");
-				DrawToggle(serializedObject.FindProperty(ModelDefaultLightRotationGizmosEnabledPropertyName), "Light Rotation Gizmos", "Default state for the Light Rotation Gizmos toggle.");
-				DrawToggle(serializedObject.FindProperty(ModelDefaultSkyboxEnabledPropertyName), "Skybox", "Default state for the Skybox toggle.");
+				PreviewForgeSettingsGUI.ColorField(serializedObject.FindProperty(BackgroundColorPropertyName), "Background Color", "Color behind the preview when the skybox is off.");
 			});
 
-			DrawSectionCard("Debug", () =>
+			PreviewForgeSettingsGUI.Card("Default Overlays", () =>
 			{
-				DrawToggle(serializedObject.FindProperty(EnableDiagnosticsPropertyName), "Enable Diagnostics", "Write preview lifecycle diagnostics to the Unity Console.");
-			});
-		}
+				PreviewForgeSettingsGUI.Toggle(serializedObject.FindProperty(ModelDefaultTurntableEnabledPropertyName), "Turntable", "Start model previews slowly rotating.");
+				PreviewForgeSettingsGUI.Toggle(serializedObject.FindProperty(ShowStatsEnabledPropertyName), "Stats", "Show the stats overlay in model, sprite and particle previews.");
+				PreviewForgeSettingsGUI.Toggle(serializedObject.FindProperty(SharedBoundsRulerDefaultEnabledPropertyName), "Bounds Ruler", "Show the bounds ruler in model and sprite previews.");
+			}, "What is switched on when a preview first opens. You can still toggle each one from the preview toolbar.");
 
-		private static void DrawGridTab(SerializedObject serializedObject)
-		{
-			DrawSectionCard("Shared Grid", () =>
+			PreviewForgeSettingsGUI.Card("Grid", () =>
 			{
-				DrawToggle(serializedObject.FindProperty(SharedGridDefaultEnabledPropertyName), "Enabled By Default", "Initial grid toggle state for both model and particle preview sessions.");
-				DrawToggle(serializedObject.FindProperty(SharedGridAxisTextDefaultEnabledPropertyName), "Axis Text Enabled By Default", "Default visibility for +X/-X/+Z/-Z grid axis text in 3D preview.");
-				SerializedProperty sharedGridStyleProperty = serializedObject.FindProperty(SharedGridStylePropertyName);
-				if (!Enum.IsDefined(typeof(PreviewGridStyle), sharedGridStyleProperty.intValue))
-					sharedGridStyleProperty.intValue = (int) PreviewSettings.D_SharedGridStyle;
-				DrawEnumPopup(sharedGridStyleProperty, typeof(PreviewGridStyle), "Style", "Visual style used for both model and particle preview grids.");
-				DrawFloatSlider(serializedObject.FindProperty(SharedGridHalfSizePropertyName), "Half Size", "World-space half extent of the preview grid.", PreviewSettings.MinSharedGridHalfSize, PreviewSettings.MaxSharedGridHalfSize);
-				DrawFloatSlider(serializedObject.FindProperty(SharedGridStepPropertyName), "Step", "Distance between adjacent grid lines.", PreviewSettings.MinSharedGridStep, PreviewSettings.MaxSharedGridStep);
-				DrawFloatSlider(serializedObject.FindProperty(SharedGridAlphaPropertyName), "Alpha", "Overall transparency for grid lines.", PreviewSettings.MinSharedGridAlpha, PreviewSettings.MaxSharedGridAlpha);
-				DrawFloatSlider(serializedObject.FindProperty(SharedGridFadeStartBoundsScalePropertyName), "Fade Start Bounds Scale", "Multiplier applied to bounds radius before grid fade starts. Values above 1 start fade outside bounds.", PreviewSettings.MinSharedGridFadeStartBoundsScale, PreviewSettings.MaxSharedGridFadeStartBoundsScale);
-				DrawFloatSlider(serializedObject.FindProperty(SharedGridFadeStartBoundsPaddingPropertyName), "Fade Start Bounds Padding", "Extra world-space padding added after scaled bounds before fade starts.", PreviewSettings.MinSharedGridFadeStartBoundsPadding, PreviewSettings.MaxSharedGridFadeStartBoundsPadding);
+				PreviewForgeSettingsGUI.Toggle(serializedObject.FindProperty(SharedGridDefaultEnabledPropertyName), "Show Grid by Default", "Whether the grid starts visible in model and particle previews.");
+				PreviewForgeSettingsGUI.Toggle(serializedObject.FindProperty(SharedGridAxisTextDefaultEnabledPropertyName), "Show Axis Labels by Default", "Whether the +X / -X / +Z / -Z labels start visible on the 3D grid.");
+				PreviewForgeSettingsGUI.EnumPopup(serializedObject.FindProperty(SharedGridStylePropertyName), "Style", "Visual style of the preview grid.", PreviewSettings.D_SharedGridStyle);
+				PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(SharedGridHalfSizePropertyName), "Size", "Distance from the grid center to its edge, in world units.", PreviewSettings.MinSharedGridHalfSize, PreviewSettings.MaxSharedGridHalfSize);
+				PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(SharedGridStepPropertyName), "Line Spacing", "Distance between grid lines, in world units.", PreviewSettings.MinSharedGridStep, PreviewSettings.MaxSharedGridStep);
+				PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(SharedGridAlphaPropertyName), "Opacity", "Opacity of the grid lines.", PreviewSettings.MinSharedGridAlpha, PreviewSettings.MaxSharedGridAlpha);
+				PreviewForgeSettingsGUI.AdvancedFoldout(SessionKeyPrefix + "GridAdvanced", () =>
+				{
+					PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(SharedGridFadeStartBoundsScalePropertyName), "Fade Start Scale", "Multiplier on the object's bounds radius where the grid starts fading. Values above 1 start the fade outside the object.", PreviewSettings.MinSharedGridFadeStartBoundsScale, PreviewSettings.MaxSharedGridFadeStartBoundsScale);
+					PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(SharedGridFadeStartBoundsPaddingPropertyName), "Fade Start Padding", "Extra world-space distance added before the grid starts fading.", PreviewSettings.MinSharedGridFadeStartBoundsPadding, PreviewSettings.MaxSharedGridFadeStartBoundsPadding);
 				});
-			}
+			});
+		}
 		#endregion
 
-		#region Shared UI Helpers
-		private static void DrawBottomActionsPanel(PreviewSettingsStorage storage)
+		#region UI Helpers
+		private static void DrawSkyboxMaterialField(SerializedProperty property)
 		{
-			using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-			{
-				// DrawSectionHeader("Actions");
-				using (new EditorGUILayout.HorizontalScope())
-				{
-					if (GUILayout.Button(new GUIContent("Reset To Defaults", "Reset all prefab preview settings to default values."), GUILayout.Height(28f)) &&
-					    EditorUtility.DisplayDialog(
-						    "Reset Prefab Preview Settings",
-						    "Reset all prefab preview settings back to default values?",
-						    "Reset",
-						    "Cancel"))
-					{
-						ProjectSettingsUndoUtility.ResetToDefaultsWithUndo(
-							storage,
-							"Reset Prefab Preview Settings",
-							storage.ResetToDefaults,
-							() => SaveAndNotify(storage));
-						GUI.FocusControl(null);
-						GUIUtility.ExitGUI();
-					}
-				}
-			}
-		}
+			// Show the bundled default material when none is assigned so the field never looks empty.
+			Material displayedMaterial = property.objectReferenceValue as Material;
+			if (displayedMaterial == null)
+				displayedMaterial = PreviewSkyboxAssets.TryLoadDefaultSkyboxMaterial();
 
-		private static void DrawSectionCard(string title, Action drawContent)
-		{
-			EditorGUILayout.Space(6f);
-			using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-			{
-				DrawSectionHeader(title);
-				drawContent?.Invoke();
-			}
-		}
-
-		private static void DrawSectionHeader(string title)
-		{
-			if (CenteredSectionHeaderStyle == null)
-			{
-				CenteredSectionHeaderStyle = new GUIStyle(EditorStyles.boldLabel)
-				{
-					alignment = TextAnchor.MiddleCenter
-				};
-			}
-
-			Rect rect = EditorGUILayout.GetControlRect(false, 20f);
-			EditorGUI.LabelField(rect, title, CenteredSectionHeaderStyle);
-
-			Rect lineRect = new Rect(rect.x, rect.yMax + 1f, rect.width, 1f);
-			EditorGUI.DrawRect(lineRect, new Color(0.30f, 0.30f, 0.30f, 1f));
-			EditorGUILayout.Space(4f);
-		}
-
-		private static void SaveAndNotify(PreviewSettingsStorage storage)
-		{
-			storage.SaveStorage();
-			PreviewSettings.NotifyChanged();
-		}
-
-		private static void DrawToggle(SerializedProperty property, string label, string tooltip)
-		{
-			bool newValue = EditorGUILayout.Toggle(new GUIContent(label, tooltip), property.boolValue);
-			if (newValue != property.boolValue)
-				property.boolValue = newValue;
-		}
-
-		private static void DrawColorField(SerializedProperty property, string label, string tooltip)
-		{
-			Color newValue = EditorGUILayout.ColorField(new GUIContent(label, tooltip), property.colorValue);
-			if (newValue != property.colorValue)
-				property.colorValue = newValue;
-		}
-
-		private static void DrawHdrColorField(SerializedProperty property, string label, string tooltip)
-		{
-			Color newValue = EditorGUILayout.ColorField(new GUIContent(label, tooltip), property.colorValue, true, true, true);
-			if (newValue != property.colorValue)
-				property.colorValue = newValue;
-		}
-
-		private static void DrawIntSlider(SerializedProperty property, string label, string tooltip, int minValue, int maxValue)
-		{
-			int newValue = EditorGUILayout.IntSlider(new GUIContent(label, tooltip), property.intValue, minValue, maxValue);
-			if (newValue != property.intValue)
-				property.intValue = newValue;
-		}
-
-		private static void DrawFloatSlider(SerializedProperty property, string label, string tooltip, float minValue, float maxValue)
-		{
-			float newValue = EditorGUILayout.Slider(new GUIContent(label, tooltip), property.floatValue, minValue, maxValue);
-			if (!Mathf.Approximately(newValue, property.floatValue))
-				property.floatValue = newValue;
-		}
-
-		private static void DrawFloatSliderWithFallback(SerializedProperty property, string label, string tooltip, float minValue, float maxValue, float defaultValue)
-		{
-			float currentValue = property.floatValue <= 0f ? defaultValue : property.floatValue;
-			float newValue = EditorGUILayout.Slider(new GUIContent(label, tooltip), currentValue, minValue, maxValue);
-			if (!Mathf.Approximately(newValue, property.floatValue))
-				property.floatValue = newValue;
-		}
-
-		private static void DrawEnumPopup(SerializedProperty property, Type enumType, string label, string tooltip)
-		{
-			Enum currentValue = (Enum) Enum.ToObject(enumType, property.intValue);
-			Enum newValue = EditorGUILayout.EnumPopup(new GUIContent(label, tooltip), currentValue);
-			int newIntValue = Convert.ToInt32(newValue);
-			if (newIntValue != property.intValue)
-				property.intValue = newIntValue;
-		}
-
-		private static void DrawVector2Field(SerializedProperty property, string label, string tooltip)
-		{
-			Vector2 newValue = EditorGUILayout.Vector2Field(new GUIContent(label, tooltip), property.vector2Value);
-			if (newValue != property.vector2Value)
-				property.vector2Value = newValue;
+			UnityEngine.Object selectedMaterial = EditorGUILayout.ObjectField(
+				new GUIContent("Skybox Material", "Skybox material used when the Skybox toolbar toggle is on."),
+				displayedMaterial,
+				typeof(Material),
+				false);
+			if (selectedMaterial != displayedMaterial)
+				property.objectReferenceValue = selectedMaterial;
 		}
 
 		private static void DrawMatcapPresetSelector(SerializedProperty property, string label, string tooltip)
@@ -689,40 +499,48 @@ namespace NoodleHammer.PreviewForge.Editor
 				? (PreviewMatcapPreset) property.intValue
 				: PreviewSettings.D_ModelMatcapPreset;
 
-			EditorGUILayout.LabelField(new GUIContent(label, tooltip));
-			EditorGUILayout.BeginHorizontal();
-			for (int i = 0; i < PreviewMatcapAssets.PresetCount; i++)
+			using (new EditorGUILayout.HorizontalScope())
 			{
-				PreviewMatcapPreset preset = (PreviewMatcapPreset) i;
-				Texture2D texture = PreviewMatcapAssets.GetTexture(preset);
-				GUIContent content = texture != null
-					? new GUIContent(texture, preset.ToString())
-					: new GUIContent($"M{i + 1}", preset.ToString());
+				EditorGUILayout.PrefixLabel(new GUIContent(label, tooltip));
+				for (int i = 0; i < PreviewMatcapAssets.PresetCount; i++)
+				{
+					PreviewMatcapPreset preset = (PreviewMatcapPreset) i;
+					Texture2D texture = PreviewMatcapAssets.GetTexture(preset);
+					GUIContent content = texture != null
+						? new GUIContent(texture, $"Matcap {i + 1}")
+						: new GUIContent($"M{i + 1}", $"Matcap {i + 1}");
 
-				bool isSelected = currentPreset == preset;
-				if (GUILayout.Toggle(isSelected, content, "Button", GUILayout.Height(64f), GUILayout.Width(64f)) && !isSelected)
-					property.intValue = i;
+					bool isSelected = currentPreset == preset;
+					if (GUILayout.Toggle(isSelected, content, "Button", GUILayout.Height(56f), GUILayout.Width(56f)) && !isSelected)
+						property.intValue = i;
+				}
+
+				GUILayout.FlexibleSpace();
 			}
-			EditorGUILayout.EndHorizontal();
 		}
 
-		private static void DrawIconToggleLeft(SerializedProperty property, string label, string tooltip, params string[] iconNames)
+		internal static void ConfirmAndReset(PreviewSettingsStorage storage)
 		{
-			GUIContent iconContent = PreviewToolbarControls.GetIconContent(string.Empty, tooltip, iconNames);
-			Texture icon = iconContent != null ? iconContent.image : null;
-			GUIContent content = icon != null
-				? new GUIContent(label, icon, tooltip)
-				: new GUIContent(label, tooltip);
+			if (!EditorUtility.DisplayDialog(
+				    "Reset Prefab Preview Settings",
+				    "Reset all Prefab Preview settings to their default values? You can undo this.",
+				    "Reset",
+				    "Cancel"))
+				return;
 
-			Vector2 previousIconSize = EditorGUIUtility.GetIconSize();
-			Vector2 reducedIconSize = previousIconSize.sqrMagnitude > 0f
-				? previousIconSize * 0.9f
-				: new Vector2(14.4f, 14.4f);
-			EditorGUIUtility.SetIconSize(reducedIconSize);
-			bool newValue = EditorGUILayout.ToggleLeft(content, property.boolValue);
-			EditorGUIUtility.SetIconSize(previousIconSize);
-			if (newValue != property.boolValue)
-				property.boolValue = newValue;
+			ProjectSettingsUndoUtility.ResetToDefaultsWithUndo(
+				storage,
+				"Reset Prefab Preview Settings",
+				storage.ResetToDefaults,
+				() => SaveAndNotify(storage));
+			GUI.FocusControl(null);
+			GUIUtility.ExitGUI();
+		}
+
+		internal static void SaveAndNotify(PreviewSettingsStorage storage)
+		{
+			storage.SaveStorage();
+			PreviewSettings.NotifyChanged();
 		}
 		#endregion
 	}

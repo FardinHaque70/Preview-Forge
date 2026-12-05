@@ -24,6 +24,7 @@ MonoBehaviour:
   cameraYaw: 35
   cameraPitch: 25
   scanMaxSeconds: 3
+  particleRenderTimeoutSeconds: 3
   motionPadding: 0.2
   motionRadius: 3
   motionSpeed: 60

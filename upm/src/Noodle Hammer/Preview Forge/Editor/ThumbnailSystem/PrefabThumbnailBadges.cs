@@ -7,12 +7,22 @@ namespace NoodleHammer.PreviewForge.Editor
     {
         #region Public API
 
+        // VFX Graph prefabs and .vfx assets share a renderer and asset kind; the path tells their badges apart.
+        public static PrefabThumbnailBadgeType Resolve(PrefabThumbnailAssetKind assetKind, string assetPath)
+        {
+            if (assetKind == PrefabThumbnailAssetKind.VfxPrefab && PrefabThumbnailDetection.IsVfxGraphAssetPath(assetPath))
+                return PrefabThumbnailBadgeType.VfxGraph;
+
+            return Resolve(assetKind);
+        }
+
         public static PrefabThumbnailBadgeType Resolve(PrefabThumbnailAssetKind assetKind)
         {
             return assetKind switch
             {
                 PrefabThumbnailAssetKind.ParticlePrefab => PrefabThumbnailBadgeType.Particle,
                 PrefabThumbnailAssetKind.UiPrefab => PrefabThumbnailBadgeType.Ui,
+                PrefabThumbnailAssetKind.VfxPrefab => PrefabThumbnailBadgeType.Vfx,
                 _ => PrefabThumbnailBadgeType.None,
             };
         }
@@ -29,6 +39,8 @@ namespace NoodleHammer.PreviewForge.Editor
 
         private static readonly Texture ParticleBadgeIcon = ResolveIcon(typeof(ParticleSystem));
         private static readonly Texture UiBadgeIcon = ResolveIcon(typeof(Canvas));
+        private static readonly Texture VfxBadgeIcon = ResolveIcon(typeof(UnityEngine.VFX.VisualEffect));
+        private static readonly Texture VfxGraphBadgeIcon = ResolveIcon(typeof(UnityEngine.VFX.VisualEffectAsset));
 
         #region Public API
 
@@ -61,6 +73,8 @@ namespace NoodleHammer.PreviewForge.Editor
             {
                 PrefabThumbnailBadgeType.Particle => ParticleBadgeIcon,
                 PrefabThumbnailBadgeType.Ui => UiBadgeIcon,
+                PrefabThumbnailBadgeType.Vfx => VfxBadgeIcon,
+                PrefabThumbnailBadgeType.VfxGraph => VfxGraphBadgeIcon,
                 _ => null,
             };
         }

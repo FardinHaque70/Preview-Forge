@@ -38,6 +38,7 @@ namespace NoodleHammer.PreviewForge.Editor
 
         public PrefabThumbnailAssetKind Kind => PrefabThumbnailAssetKind.ParticlePrefab;
         public int Priority => 100;
+        public bool RequiresEditorUpdates => false;
 
         public PrefabThumbnailSupportInfo GetSupportInfo(GameObject prefab, string guid, string assetPath)
         {

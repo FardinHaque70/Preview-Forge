@@ -7,7 +7,7 @@ Editor-only Unity tools for custom thumbnails and custom previews that improve U
 ## What This Package Provides
 
 - `Custom Thumbnails`
-  - Static Project-window thumbnails for particle prefabs and supported UI prefabs that Unity does not thumbnail well by default.
+  - Static Project-window thumbnails for particle prefabs, VFX Graph prefabs and `.vfx` assets, and supported UI prefabs that Unity does not thumbnail well by default.
   - Motion-aware framing for effects that emit over traveled distance.
   - Thumbnail badges for supported prefab categories.
 - `Custom Previews`
@@ -104,5 +104,6 @@ Unity Editor restart is recommended after first install so preview hook initiali
 
 - UI prefab support is currently thumbnail-only.
 - Mixed UI prefabs that also contain `MeshRenderer`, `SkinnedMeshRenderer`, or `SpriteRenderer` content do not use the UI thumbnail renderer.
-- VFX Graph thumbnails are not currently supported.
-- In URP, particle shaders that require the camera opaque texture may render pink in thumbnails and prefab previews. This is not supported by the current preview rendering path.
+- On Unity 2021.3, an expanded `.vfx` asset's sub-assets also show the graph's thumbnail, because that version does not tell editor tools which Project window item is a sub-asset.
+- VFX Graph prefabs and `.vfx` assets get Project-window thumbnails only; the Inspector shows Unity's default preview for them. VFX Graph simulates only while the Unity Editor is the focused application, so these thumbnails wait for focus, and each graph's first render pays a one-time load cost.
+- In URP, Particle System shaders that require the camera opaque texture may render pink in thumbnails and prefab previews. This is not supported by the current preview rendering path.

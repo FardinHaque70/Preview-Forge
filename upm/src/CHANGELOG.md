@@ -2,6 +2,19 @@
 
 All notable changes to this package are documented in this file.
 
+## [1.1.53] - 2026-12-05
+
+- Add VFX Graph thumbnails. Prefabs whose `VisualEffect` components have a graph asset, and `.vfx` VFX Graph assets themselves, now get Project-window thumbnails. Prefabs show the Visual Effect component badge and graph assets show the VFX Graph asset badge, so the two are easy to tell apart. Graph assets play with their default property values, draw slightly smaller in grid view so Unity's expand arrow stays visible, and keep their thumbnail off the sub-assets shown when expanded (Unity 2022.1 and newer). The custom Inspector preview stays limited to Particle System prefabs.
+- Render VFX Graph thumbnails by stepping the graph frame by frame across editor updates. The scan picks the most visible moment and frames the lit pixels instead of the authored culling bounds, which are often loose or "never cull". Bulk generation queues these thumbnails instead of rendering them in the modal pass.
+- Give URP thumbnail cameras the scene color and depth textures, so VFX Graph distortion and soft-particle outputs render correctly.
+- Bump the support index format so prefabs earlier recorded as unsupported are checked again.
+- Add EditMode coverage for VFX detection, VFX Graph asset paths, renderer and badge resolution (including the separate graph-asset badge), pixel scoring, settle and edge checks, the render job's editor-update wait, and the support index format bump.
+- Add a Preview Forge landing page in Project Settings (previously blank) with on/off switches for Inspector previews and Project window thumbnails, links to each settings page, a Log Diagnostics toggle, reset buttons, and documentation links.
+- Reorganize Prefab Preview settings into General, Lighting and Viewport tabs. Each default toolbar state now sits next to the feature it controls, each light gets a collapsible card with its toggle in the header and greyed-out fields when off, and light rotation uses Yaw and Pitch sliders.
+- Reorganize Prefab Thumbnail settings into Display, Framing, and Performance & Cache tabs, with tooltips on every setting and a note on the tabs whose settings re-render cached thumbnails. Cache stats now show as a readable summary next to properly sized Clear Memory and Clear Disk Cache buttons, and Generate All Thumbnails has its own card.
+- Ask for confirmation before clearing the thumbnail disk cache, add Reset to Defaults to the thumbnail settings, and remember the selected settings tab across script recompiles.
+- Give both settings pages consistent margins, card layout and label widths, and grey out settings instead of hiding them when a system is switched off.
+
 ## [1.1.52] - 2026-07-07
 
 - Add a fast-enter-play-mode coordinator that shuts down preview hooks, session caches, generated materials, and settings subscribers cleanly during Edit-to-Play transitions so Preview Forge behaves safely when domain reload is skipped.

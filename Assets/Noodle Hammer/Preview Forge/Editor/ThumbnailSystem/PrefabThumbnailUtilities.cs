@@ -3,15 +3,61 @@ using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.VFX;
 // Provides shared detection, renderer resolution, and Project-window UI helpers for prefab thumbnails.
 
 namespace NoodleHammer.PreviewForge.Editor
 {
     internal static class PrefabThumbnailDetection
     {
+        private static readonly List<VisualEffect> VisualEffectBuffer = new();
+
+        private const string PrefabExtension = ".prefab";
+        private const string VfxGraphExtension = ".vfx";
+
+        // Prefabs and VFX Graph assets are the only asset files that can get a custom thumbnail.
+        public static bool IsThumbnailAssetPath(string assetPath)
+        {
+            return IsPrefabAssetPath(assetPath) || IsVfxGraphAssetPath(assetPath);
+        }
+
+        public static bool IsPrefabAssetPath(string assetPath)
+        {
+            return !string.IsNullOrEmpty(assetPath) && assetPath.EndsWith(PrefabExtension, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsVfxGraphAssetPath(string assetPath)
+        {
+            return !string.IsNullOrEmpty(assetPath) && assetPath.EndsWith(VfxGraphExtension, StringComparison.OrdinalIgnoreCase);
+        }
+
         public static bool IsParticlePrefab(GameObject root)
         {
             return root != null && root.GetComponent<ParticleSystem>() != null;
+        }
+
+        // VisualEffect is a core engine type, so this compiles without the VFX Graph package; without the
+        // package no prefab has a graph asset assigned and nothing is detected.
+        public static bool IsVfxPrefab(GameObject root)
+        {
+            if (root == null)
+                return false;
+
+            root.GetComponentsInChildren(true, VisualEffectBuffer);
+            try
+            {
+                for (int i = 0; i < VisualEffectBuffer.Count; i++)
+                {
+                    if (VisualEffectBuffer[i] != null && VisualEffectBuffer[i].visualEffectAsset != null)
+                        return true;
+                }
+
+                return false;
+            }
+            finally
+            {
+                VisualEffectBuffer.Clear();
+            }
         }
     }
 
@@ -155,6 +201,7 @@ namespace NoodleHammer.PreviewForge.Editor
         {
             Register(new ParticlePrefabThumbnailRenderer());
             Register(new UiPrefabThumbnailRenderer());
+            Register(new VfxPrefabThumbnailRenderer());
         }
 
         public static IPrefabThumbnailRenderer FindBestRenderer(GameObject prefab, string guid, string assetPath, out PrefabThumbnailSupportInfo supportInfo)
@@ -203,6 +250,7 @@ namespace NoodleHammer.PreviewForge.Editor
     {
         private const float ListViewIconOffsetX = 2f;
         private const float ThumbnailRectScale = 1f;
+        private const float ExpandableAssetRectScale = 0.8f;
 
         public static PrefabThumbnailSurface GetSurface(Rect selectionRect)
         {
@@ -217,10 +265,14 @@ namespace NoodleHammer.PreviewForge.Editor
                 : PrefabThumbnailSurface.ProjectWindowGrid;
         }
 
-        public static Rect GetContentRect(Rect selectionRect, PrefabThumbnailSurface surface)
+        public static Rect GetContentRect(Rect selectionRect, PrefabThumbnailSurface surface, string assetPath)
         {
             Rect iconRect = GetBaseIconRect(selectionRect, surface);
-            return ScaleRectAroundCenter(iconRect, ThumbnailRectScale);
+            // A VFX Graph asset in grid view has an expand arrow over the right edge of its icon; leave room for it.
+            float scale = surface == PrefabThumbnailSurface.ProjectWindowGrid && PrefabThumbnailDetection.IsVfxGraphAssetPath(assetPath)
+                ? ExpandableAssetRectScale
+                : ThumbnailRectScale;
+            return ScaleRectAroundCenter(iconRect, scale);
         }
 
         private static Rect GetBaseIconRect(Rect selectionRect, PrefabThumbnailSurface surface)

@@ -14,6 +14,8 @@ namespace NoodleHammer.PreviewForge.Editor
 				CacheHit = 0,
 				Rendered = 1,
 				Failed = 2,
+				// Handed to the background queue because the renderer needs real editor frames (VFX Graph).
+				Queued = 3,
 			}
 
 			private struct SupportCacheEntry
@@ -147,7 +149,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			if (string.IsNullOrEmpty(assetPath))
 				return;
 
-			if (!assetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+			if (!PrefabThumbnailDetection.IsThumbnailAssetPath(assetPath))
 				return;
 
 			string guid = AssetDatabase.AssetPathToGUID(assetPath);
@@ -229,15 +231,16 @@ namespace NoodleHammer.PreviewForge.Editor
 				int renderedCount = 0;
 				int cacheHitCount = 0;
 				int failedCount = 0;
+				int queuedCount = 0;
 				bool canceledDuringRender = false;
 				bool abortedDuringRender = false;
-				string[] prefabGuids = AssetDatabase.FindAssets("t:Prefab") ?? Array.Empty<string>();
+				string[] assetGuids = FindThumbnailAssetGuids();
 				List<PrefabThumbnailRequest> requests = null;
 
 				try
 				{
 					requests = CollectModalGenerateRequests(
-						prefabGuids,
+						assetGuids,
 						out supportedAssetCount,
 						out canceledDuringPrepare,
 						out abortedDuringPrepare);
@@ -308,6 +311,9 @@ namespace NoodleHammer.PreviewForge.Editor
 							case ModalGenerateRequestResult.Rendered:
 								renderedCount++;
 								break;
+							case ModalGenerateRequestResult.Queued:
+								queuedCount++;
+								break;
 							default:
 								failedCount++;
 								break;
@@ -351,6 +357,8 @@ namespace NoodleHammer.PreviewForge.Editor
 				finally
 				{
 					EditorUtility.ClearProgressBar();
+					if (queuedCount > 0)
+						Debug.Log($"[PrefabThumbnail] {queuedCount} VFX Graph thumbnail(s) were queued. They render in the background while the Unity Editor is focused.");
 					EditorApplication.RepaintProjectWindow();
 					RefreshRuntimeHooks();
 				}
@@ -388,14 +396,55 @@ namespace NoodleHammer.PreviewForge.Editor
 			}
 		}
 
-			private static void OnProjectWindowItemGui(string guid, Rect selectionRect)
+		// Sub-assets (for example the ones a VFX Graph asset shows when expanded) share the main asset's guid,
+		// so the guid callback cannot tell them apart. Where Unity also reports each item's object, which it does
+		// right after the guid callback for the same rect, drawing waits for that call and skips sub-assets.
+		private static string s_pendingItemGuid;
+		private static Rect s_pendingItemRect;
+
+		private static void OnProjectWindowItemGui(string guid, Rect selectionRect)
 		{
+			s_pendingItemGuid = null;
 			if (Event.current != null && Event.current.type != EventType.Repaint)
 				return;
 
 			if (!PrefabThumbnailSettings.Enabled)
 				return;
 
+			if (!TryGetSupportedPrefabInfo(guid, out _, out _, out _, allowSynchronousResolve: false))
+				return;
+
+#if UNITY_2022_1_OR_NEWER
+			s_pendingItemGuid = guid;
+			s_pendingItemRect = selectionRect;
+#else
+			DrawProjectWindowItem(guid, selectionRect);
+#endif
+		}
+
+#if UNITY_6000_5_OR_NEWER
+		private static void OnProjectWindowItemObjectGui(EntityId entityId, Rect selectionRect)
+		{
+			if (TryTakePendingItem(selectionRect, out string guid) && AssetDatabase.IsMainAsset(entityId))
+				DrawProjectWindowItem(guid, selectionRect);
+		}
+#elif UNITY_2022_1_OR_NEWER
+		private static void OnProjectWindowItemObjectGui(int instanceId, Rect selectionRect)
+		{
+			if (TryTakePendingItem(selectionRect, out string guid) && AssetDatabase.IsMainAsset(instanceId))
+				DrawProjectWindowItem(guid, selectionRect);
+		}
+#endif
+
+		private static bool TryTakePendingItem(Rect selectionRect, out string guid)
+		{
+			guid = s_pendingItemGuid;
+			s_pendingItemGuid = null;
+			return guid != null && selectionRect == s_pendingItemRect;
+		}
+
+		private static void DrawProjectWindowItem(string guid, Rect selectionRect)
+		{
 				bool isReadOnlyDuringPlayMode = s_readOnlyDuringPlayMode;
 				if (!TryGetSupportedPrefabInfo(
 					    guid,
@@ -414,7 +463,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			if (!ShouldDrawOnSurface(surface))
 				return;
 
-			Rect contentRect = PrefabThumbnailProjectWindowUi.GetContentRect(selectionRect, surface);
+			Rect contentRect = PrefabThumbnailProjectWindowUi.GetContentRect(selectionRect, surface, assetPath);
 			if (contentRect.width <= 1f || contentRect.height <= 1f)
 				return;
 
@@ -423,7 +472,7 @@ namespace NoodleHammer.PreviewForge.Editor
 				if (TryGetValidRecord(request, dependencyToken, out PrefabThumbnailRecord record, allowDeferredPersistentLoad: true))
 				{
 					DrawRecord(contentRect, record.Texture);
-					DrawBadge(contentRect, record.AssetKind, surface);
+					DrawBadge(contentRect, record.AssetKind, assetPath, surface);
 					return;
 				}
 
@@ -679,8 +728,22 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		#endregion
 
+		// Prefabs and VFX Graph assets, the asset types that can get a custom thumbnail.
+		private static string[] FindThumbnailAssetGuids()
+		{
+			string[] prefabGuids = AssetDatabase.FindAssets("t:Prefab") ?? Array.Empty<string>();
+			string[] vfxGuids = AssetDatabase.FindAssets("t:VisualEffectAsset") ?? Array.Empty<string>();
+			if (vfxGuids.Length == 0)
+				return prefabGuids;
+
+			string[] guids = new string[prefabGuids.Length + vfxGuids.Length];
+			prefabGuids.CopyTo(guids, 0);
+			vfxGuids.CopyTo(guids, prefabGuids.Length);
+			return guids;
+		}
+
 			private static List<PrefabThumbnailRequest> CollectModalGenerateRequests(
-				string[] prefabGuids,
+				string[] assetGuids,
 				out int supportedAssetCount,
 				out bool canceled,
 				out bool abortedByTransition)
@@ -694,7 +757,7 @@ namespace NoodleHammer.PreviewForge.Editor
 				if (surfaces.Count == 0)
 					return requests;
 
-				int totalGuids = prefabGuids?.Length ?? 0;
+				int totalGuids = assetGuids?.Length ?? 0;
 				for (int i = 0; i < totalGuids; i++)
 				{
 					if (IsThumbnailWorkSuspended())
@@ -703,7 +766,7 @@ namespace NoodleHammer.PreviewForge.Editor
 						break;
 					}
 
-					string guid = prefabGuids[i];
+					string guid = assetGuids[i];
 					string assetPathLabel = AssetDatabase.GUIDToAssetPath(guid);
 					if (EditorUtility.DisplayCancelableProgressBar(
 						    "Generating Prefab Thumbnails",
@@ -823,7 +886,15 @@ namespace NoodleHammer.PreviewForge.Editor
 				try
 				{
 					if (TryGetRendererForRequest(request, out IPrefabThumbnailRenderer renderer))
+					{
+						if (renderer is IIncrementalPrefabThumbnailRenderer { RequiresEditorUpdates: true })
+						{
+							Enqueue(request, prioritize: false);
+							return ModalGenerateRequestResult.Queued;
+						}
+
 						texture = RenderWithSynchronousShaders(renderer, request);
+					}
 				}
 				catch (Exception)
 				{
@@ -865,9 +936,9 @@ namespace NoodleHammer.PreviewForge.Editor
 			GUI.DrawTexture(contentRect, texture, ScaleMode.ScaleToFit, true);
 		}
 
-		private static void DrawBadge(Rect contentRect, PrefabThumbnailAssetKind assetKind, PrefabThumbnailSurface surface)
+		private static void DrawBadge(Rect contentRect, PrefabThumbnailAssetKind assetKind, string assetPath, PrefabThumbnailSurface surface)
 		{
-			PrefabThumbnailBadgeType badgeType = PrefabThumbnailBadgeResolver.Resolve(assetKind);
+			PrefabThumbnailBadgeType badgeType = PrefabThumbnailBadgeResolver.Resolve(assetKind, assetPath);
 			PrefabThumbnailBadgeDrawer.Draw(contentRect, badgeType, surface);
 		}
 
@@ -955,7 +1026,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			if (string.IsNullOrEmpty(assetPath))
 				return false;
 
-			if (assetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+			if (PrefabThumbnailDetection.IsThumbnailAssetPath(assetPath))
 				return true;
 
 			KnownNonPrefabGuids.Add(guid);
@@ -1012,7 +1083,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			if (string.IsNullOrEmpty(assetPath))
 				return false;
 
-			if (!assetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+			if (!PrefabThumbnailDetection.IsThumbnailAssetPath(assetPath))
 			{
 				KnownNonPrefabGuids.Add(guid);
 				return false;
@@ -1031,12 +1102,13 @@ namespace NoodleHammer.PreviewForge.Editor
 					return true;
 				}
 
-			GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+			// VFX Graph assets have no GameObject; the VFX renderer recognizes them by path.
+			GameObject prefab = PrefabThumbnailDetection.IsPrefabAssetPath(assetPath) ? AssetDatabase.LoadAssetAtPath<GameObject>(assetPath) : null;
 			IPrefabThumbnailRenderer renderer = PrefabThumbnailRendererRegistry.FindBestRenderer(prefab, guid, assetPath, out PrefabThumbnailSupportInfo supportInfo);
 			string resolvedDependencyToken = GetDependencyToken(assetPath);
 			string dependencyToken = supportInfo.Supported ? resolvedDependencyToken : string.Empty;
 			// Missing-script results (handled above) are not persisted: restoring scripts may not change the prefab's hash.
-			if (prefab != null)
+			if (prefab != null || supportInfo.Supported)
 			{
 				PrefabThumbnailSupportIndex.Set(
 					guid,
@@ -1724,9 +1796,9 @@ namespace NoodleHammer.PreviewForge.Editor
 				if (shouldProjectWindowHookBeActive != ProjectWindowHookRegistered)
 				{
 					if (shouldProjectWindowHookBeActive)
-						EditorApplication.projectWindowItemOnGUI += OnProjectWindowItemGui;
+						RegisterProjectWindowHooks();
 					else
-					EditorApplication.projectWindowItemOnGUI -= OnProjectWindowItemGui;
+						UnregisterProjectWindowHooks();
 
 					ProjectWindowHookRegistered = shouldProjectWindowHookBeActive;
 				}
@@ -1745,11 +1817,32 @@ namespace NoodleHammer.PreviewForge.Editor
 				EditorUpdateHookRegistered = shouldEditorUpdateHookBeActive;
 			}
 
+		private static void RegisterProjectWindowHooks()
+		{
+			EditorApplication.projectWindowItemOnGUI += OnProjectWindowItemGui;
+#if UNITY_6000_5_OR_NEWER
+			EditorApplication.projectWindowItemByEntityIdOnGUI += OnProjectWindowItemObjectGui;
+#elif UNITY_2022_1_OR_NEWER
+			EditorApplication.projectWindowItemInstanceOnGUI += OnProjectWindowItemObjectGui;
+#endif
+		}
+
+		private static void UnregisterProjectWindowHooks()
+		{
+			EditorApplication.projectWindowItemOnGUI -= OnProjectWindowItemGui;
+#if UNITY_6000_5_OR_NEWER
+			EditorApplication.projectWindowItemByEntityIdOnGUI -= OnProjectWindowItemObjectGui;
+#elif UNITY_2022_1_OR_NEWER
+			EditorApplication.projectWindowItemInstanceOnGUI -= OnProjectWindowItemObjectGui;
+#endif
+			s_pendingItemGuid = null;
+		}
+
 		private static void UnregisterRuntimeHooks()
 		{
 			if (ProjectWindowHookRegistered)
 			{
-				EditorApplication.projectWindowItemOnGUI -= OnProjectWindowItemGui;
+				UnregisterProjectWindowHooks();
 				ProjectWindowHookRegistered = false;
 			}
 

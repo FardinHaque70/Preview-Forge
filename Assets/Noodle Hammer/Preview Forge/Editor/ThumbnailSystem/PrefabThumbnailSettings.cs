@@ -170,29 +170,32 @@ namespace NoodleHammer.PreviewForge.Editor
 
     internal static class PrefabThumbnailSettingsProvider
     {
+        internal const string SettingsPath = PreviewForgeSettingsGUI.RootSettingsPath + "/Prefab Thumbnails";
+        private const string SessionKeyPrefix = "NoodleHammer.PreviewForge.ThumbnailSettings.";
+        private const string RegenerateNote = "Changing settings here re-renders cached thumbnails the next time they are shown.";
+
+        #region Tab Navigation
         private enum SettingsTab
         {
             Display = 0,
             Framing = 1,
-            Particle = 2,
-            Performance = 3,
+            PerformanceAndCache = 2,
         }
 
         private static readonly string[] MainTabTitles =
         {
             "Display",
             "Framing",
-            "Particle",
-            "Performance",
+            "Performance & Cache",
         };
+        #endregion
 
         private static Vector2 SettingsScroll;
-        private static SettingsTab SelectedTab = SettingsTab.Display;
 
         [SettingsProvider]
         public static SettingsProvider CreateProvider()
         {
-            return new SettingsProvider("Project/Preview Forge/Prefab Thumbnails", SettingsScope.Project)
+            return new SettingsProvider(SettingsPath, SettingsScope.Project)
             {
                 label = "Prefab Thumbnails",
                 guiHandler = _ => DrawGui(),
@@ -200,194 +203,191 @@ namespace NoodleHammer.PreviewForge.Editor
                 {
                     "prefab",
                     "particle",
+                    "vfx",
                     "ui",
                     "thumbnail",
                     "project window",
-                    "preview",
+                    "cache",
+                    "badge",
                 },
             };
         }
 
+        #region Main GUI
         private static void DrawGui()
         {
             PrefabThumbnailSettingsStorage storage = PrefabThumbnailSettingsStorage.instance;
             SerializedObject serializedObject = ProjectSettingsUndoUtility.CreateSerializedObject(storage, () => SaveAndNotify(storage));
 
-            DrawEnabledToggle(serializedObject);
-            if (!serializedObject.FindProperty(nameof(storage.enabled)).boolValue)
-            {
-                ProjectSettingsUndoUtility.ApplyModifiedProperties(serializedObject);
-                return;
-            }
-
             SettingsScroll = EditorGUILayout.BeginScrollView(SettingsScroll, false, false);
-            SelectedTab = (SettingsTab)GUILayout.Toolbar((int)SelectedTab, MainTabTitles);
-            EditorGUILayout.Space(6f);
-            DrawSelectedTab(serializedObject);
-            EditorGUILayout.EndScrollView();
-            EditorGUILayout.Space(8f);
-            DrawBottomActionsPanel(storage);
-            DrawCacheRuntimeInfo();
-            ProjectSettingsUndoUtility.ApplyModifiedProperties(serializedObject);
-        }
-
-        private static void DrawEnabledToggle(SerializedObject serializedObject)
-        {
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
+            using (PreviewForgeSettingsGUI.Page())
             {
                 SerializedProperty enabledProperty = serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.enabled));
-                bool enabled = EditorGUILayout.Toggle(enabledProperty.boolValue, GUILayout.Width(18f));
-                if (enabled != enabledProperty.boolValue)
-                    enabledProperty.boolValue = enabled;
+                PreviewForgeSettingsGUI.MasterToggle(enabledProperty, "Enable Project Window Thumbnails", "Turn Preview Forge thumbnails for particle, VFX and UI prefabs on or off for this project.");
 
-                EditorGUILayout.LabelField(
-                    new GUIContent("Enable Prefab Thumbnails", "Turn custom particle and UI prefab thumbnails on or off for this project."),
-                    EditorStyles.boldLabel);
+                using (new EditorGUI.DisabledScope(!enabledProperty.boolValue))
+                {
+                    SettingsTab selectedTab = (SettingsTab) PreviewForgeSettingsGUI.Tabs(SessionKeyPrefix + "Tab", MainTabTitles);
+                    switch (selectedTab)
+                    {
+                        case SettingsTab.Framing:
+                            DrawFramingTab(serializedObject);
+                            break;
+                        case SettingsTab.PerformanceAndCache:
+                            DrawPerformanceAndCacheTab(serializedObject);
+                            break;
+                        default:
+                            DrawDisplayTab(serializedObject);
+                            break;
+                    }
+                }
+
+                if (PreviewForgeSettingsGUI.ResetFooter("Reset all Prefab Thumbnail settings to their default values."))
+                    ConfirmAndReset(storage);
             }
-        }
 
-        private static void DrawSelectedTab(SerializedObject serializedObject)
-        {
-            switch (SelectedTab)
-            {
-                case SettingsTab.Display:
-                    DrawDisplayTab(serializedObject);
-                    break;
-                case SettingsTab.Framing:
-                    DrawFramingTab(serializedObject);
-                    break;
-                case SettingsTab.Particle:
-                    DrawParticleTab(serializedObject);
-                    break;
-                case SettingsTab.Performance:
-                    DrawPerformanceTab(serializedObject);
-                    break;
-            }
+            EditorGUILayout.EndScrollView();
+            ProjectSettingsUndoUtility.ApplyModifiedProperties(serializedObject);
         }
+        #endregion
 
+        #region Tab Content
         private static void DrawDisplayTab(SerializedObject serializedObject)
         {
-            DrawSectionCard("Draw Modes", () =>
+            PreviewForgeSettingsGUI.Card("Show Thumbnails In", () =>
             {
-                DrawToggle(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.drawInProjectGrid)), "Draw In Grid", "Render custom thumbnails in Project window grid view.");
-                DrawToggle(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.drawInProjectList)), "Draw In List", "Render custom thumbnails in Project window list view.");
-                DrawToggle(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.showGridViewBadges)), "Show Grid View Badges", "Draw small type badges on prefab thumbnails in Project window grid view only.");
+                PreviewForgeSettingsGUI.Toggle(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.drawInProjectGrid)), "Grid View", "Draw custom thumbnails when the Project window shows icons.");
+                PreviewForgeSettingsGUI.Toggle(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.drawInProjectList)), "List View", "Draw custom thumbnails when the Project window shows a one-column list.");
+                PreviewForgeSettingsGUI.Toggle(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.showGridViewBadges)), "Type Badges", "Draw a small badge showing the asset type on grid view thumbnails.");
             });
 
-            DrawSectionCard("Background", () =>
+            PreviewForgeSettingsGUI.Card("Appearance", () =>
             {
-                EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.backgroundColor)), new GUIContent("Background Color"));
-            });
-
-            DrawSectionCard("Thumbnail Size", () =>
-            {
-                DrawIntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.gridRenderSize)), "Grid Size", 32, 128);
-                DrawIntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.listRenderSize)), "List Size", 16, 64);
-            });
+                PreviewForgeSettingsGUI.ColorField(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.backgroundColor)), "Background Color", "Color behind the rendered prefab.");
+                PreviewForgeSettingsGUI.IntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.gridRenderSize)), "Grid Resolution (px)", "Pixel size thumbnails are rendered at for grid view. Higher values look sharper at large icon sizes.", 32, 128);
+                PreviewForgeSettingsGUI.IntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.listRenderSize)), "List Resolution (px)", "Pixel size thumbnails are rendered at for list view.", 16, 64);
+            }, RegenerateNote);
         }
 
         private static void DrawFramingTab(SerializedObject serializedObject)
         {
-            DrawSectionCard("Shared Framing", () =>
+            PreviewForgeSettingsGUI.Description(RegenerateNote);
+
+            PreviewForgeSettingsGUI.Card("All Thumbnails", () =>
             {
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.boundsPadding)), "Bounds Padding", 0f, 1f);
+                PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.boundsPadding)), "Bounds Padding", "Empty space left around the prefab's bounds, as a fraction of its size.", 0f, 1f);
             });
 
-            DrawSectionCard("Particle Camera", () =>
+            PreviewForgeSettingsGUI.Card("Particle & VFX Camera", () =>
             {
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.cameraFov)), "Camera FOV", 10f, 90f);
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.cameraYaw)), "Camera Yaw", -180f, 180f);
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.cameraPitch)), "Camera Pitch", -89f, 89f);
+                PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.cameraFov)), "Field of View", "Camera field of view in degrees. Lower values flatten perspective.", 10f, 90f);
+                PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.cameraYaw)), "Yaw", "Horizontal camera angle around the effect, in degrees.", -180f, 180f);
+                PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.cameraPitch)), "Pitch", "Vertical camera angle, in degrees. Positive values look down on the effect.", -89f, 89f);
+            });
+
+            PreviewForgeSettingsGUI.Card("Particle & VFX Fit", () =>
+            {
+                SerializedProperty tightFramingProperty = serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.enableTightFraming));
+                PreviewForgeSettingsGUI.Toggle(tightFramingProperty, "Tight Framing", "Frame the bulk of the particles instead of the full bounds, so stray particles don't shrink the effect.");
+                using (new EditorGUI.DisabledScope(!tightFramingProperty.boolValue))
+                using (new EditorGUI.IndentLevelScope())
+                    PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.particleFramingPercentile)), "Particles in Frame", "Share of particles that must fit in the frame. Lower values ignore more outliers.", 0.80f, 0.99f);
+                PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.thumbnailFillTarget)), "Fill Target", "How much of the thumbnail the effect should fill. 1 fills it edge to edge.", 0.45f, 1f);
+            });
+
+            PreviewForgeSettingsGUI.Card("Particle Simulation", () =>
+            {
+                PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.scanMaxSeconds)), "Scan Duration (s)", "How far into the effect to search for its most representative frame.", 0.5f, 10f);
+                PreviewForgeSettingsGUI.AdvancedFoldout(SessionKeyPrefix + "MotionAdvanced", () =>
+                {
+                    PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.motionPadding)), "Motion Padding", "Extra framing margin for effects that need simulated movement, such as trails.", 0f, 3f);
+                    PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.motionRadius)), "Motion Radius", "Radius of the path the effect is moved along to show world-space trails.", 0.1f, 50f);
+                    PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.motionSpeed)), "Motion Speed", "Speed of the simulated movement path.", 0.1f, 200f);
+                });
             });
         }
 
-        private static void DrawParticleTab(SerializedObject serializedObject)
+        private static void DrawPerformanceAndCacheTab(SerializedObject serializedObject)
         {
-            DrawSectionCard("Particle Scan Window", () =>
+            PreviewForgeSettingsGUI.Card("Render Budget", () =>
             {
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.scanMaxSeconds)), "Scan Max Seconds", 0.5f, 10f);
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.particleRenderTimeoutSeconds)), "Render Timeout (s)", 0.5f, 10f);
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.motionPadding)), "Motion Padding", 0f, 3f);
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.motionRadius)), "Motion Radius", 0.1f, 50f);
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.motionSpeed)), "Motion Speed", 0.1f, 200f);
+                PreviewForgeSettingsGUI.IntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.maxRendersPerUpdate)), "Max Renders per Update", "Most thumbnails rendered in a single editor update.", 1, 64);
+                PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.renderBudgetMs)), "Time Budget (ms)", "Most editor time spent rendering thumbnails per update. Lower values keep the editor more responsive.", 1f, 100f);
+                PreviewForgeSettingsGUI.Slider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.particleRenderTimeoutSeconds)), "Effect Timeout (s)", "Give up on a particle or VFX thumbnail that takes longer than this to render.", 0.5f, 10f);
             });
 
-            DrawSectionCard("Particle Framing", () =>
+            PreviewForgeSettingsGUI.Card("Cache", () =>
             {
-                DrawToggle(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.enableTightFraming)), "Enable Tight Framing", "Use particle percentile bounds when possible.");
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.particleFramingPercentile)), "Framing Percentile", 0.80f, 0.99f);
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.thumbnailFillTarget)), "Fill Target", 0.45f, 1f);
-            });
-        }
+                PrefabThumbnailService.CacheStats stats = PrefabThumbnailService.GetCacheStats();
+                PreviewForgeSettingsGUI.StatRow("In memory", $"{FormatCount(stats.TotalEntries)} · {EditorUtility.FormatBytes(stats.MemoryCacheBytes)}", "Queued", stats.QueueDepth.ToString(CultureInfo.InvariantCulture));
+                PreviewForgeSettingsGUI.StatRow("On disk", $"{FormatCount(stats.PersistentEntryCount)} · {EditorUtility.FormatBytes(stats.DiskCacheBytes)}", "Failed", stats.FailedCount.ToString(CultureInfo.InvariantCulture));
+                EditorGUILayout.Space(4f);
 
-	        private static void DrawPerformanceTab(SerializedObject serializedObject)
-	        {
-	            DrawSectionCard("Render Budget", () =>
-	            {
-	                DrawIntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.maxRendersPerUpdate)), "Max Renders Per Update", 1, 64);
-                DrawFloatSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.renderBudgetMs)), "Render Budget (ms)", 1f, 100f);
-            });
+                PreviewForgeSettingsGUI.IntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.memoryCacheMaxEntries)), "Memory Cache Size", "Most thumbnails kept in memory. Older ones are reloaded from disk when needed.", 10, 1000);
+                EditorGUILayout.Space(4f);
 
-	            DrawSectionCard("Caching", () =>
-	            {
-	                DrawIntSlider(serializedObject.FindProperty(nameof(PrefabThumbnailSettingsStorage.memoryCacheMaxEntries)), "Memory Cache Entries", 10, 1000);
-	                EditorGUILayout.HelpBox("Persistent cache is always enabled so Play mode can reuse already-generated thumbnails safely.", MessageType.None);
-	            });
-	        }
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (PreviewForgeSettingsGUI.Button("Clear Memory", "Drop thumbnails held in memory. They reload from the disk cache."))
+                        PrefabThumbnailService.ClearMemoryCache();
 
-        private static void DrawBottomActionsPanel(PrefabThumbnailSettingsStorage storage)
-        {
-            using (new EditorGUILayout.HorizontalScope())
+                    if (PreviewForgeSettingsGUI.Button("Clear Disk Cache…", "Delete every cached thumbnail file. Thumbnails re-render when shown.", "TreeEditor.Trash"))
+                        ConfirmAndClearDiskCache(stats);
+
+                    GUILayout.FlexibleSpace();
+                }
+            }, "The disk cache is always on, so thumbnails survive editor restarts and are available in Play mode.");
+
+            PreviewForgeSettingsGUI.Card("Generate", () =>
             {
-                if (GUILayout.Button("Clear Memory Cache"))
-                    PrefabThumbnailService.ClearMemoryCache();
-
-                if (GUILayout.Button("Clear Persistent Cache"))
-                    PrefabThumbnailService.ClearPersistentCache();
-
-                if (GUILayout.Button("Generate All Supported Prefab Thumbnails"))
+                if (PreviewForgeSettingsGUI.Button("Generate All Thumbnails", "Render thumbnails for every supported prefab in the project now.", "d_PlayButton", primary: true, minWidth: 200f))
                     EditorApplication.delayCall += PrefabThumbnailService.GenerateAllThumbnailsInProjectFromSettings;
-            }
+            }, "Thumbnails normally render the first time they appear in the Project window. Generate them all up front to make browsing instant. Large projects can take a while.");
         }
+        #endregion
 
-        private static void DrawCacheRuntimeInfo()
+        #region Actions
+        private static string FormatCount(int count)
         {
-            PrefabThumbnailService.CacheStats stats = PrefabThumbnailService.GetCacheStats();
-            EditorGUILayout.HelpBox(
-                $"Entries: {stats.TotalEntries} | Queue: {stats.QueueDepth} | Persistent: {stats.PersistentEntryCount} | " +
-                $"Failed: {stats.FailedCount} | Memory: {EditorUtility.FormatBytes(stats.MemoryCacheBytes)} | Disk: {EditorUtility.FormatBytes(stats.DiskCacheBytes)}",
-                MessageType.None);
+            return count == 1 ? "1 thumbnail" : $"{count.ToString(CultureInfo.InvariantCulture)} thumbnails";
         }
 
-        private static void DrawSectionCard(string title, Action drawBody)
+        private static void ConfirmAndClearDiskCache(PrefabThumbnailService.CacheStats stats)
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-            {
-                EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
-                EditorGUILayout.Space(2f);
-                drawBody?.Invoke();
-            }
+            if (!EditorUtility.DisplayDialog(
+                    "Clear Thumbnail Disk Cache",
+                    $"Delete {FormatCount(stats.PersistentEntryCount)} ({EditorUtility.FormatBytes(stats.DiskCacheBytes)}) from the disk cache?\n\nThumbnails re-render the next time they are shown. This can't be undone.",
+                    "Delete",
+                    "Cancel"))
+                return;
+
+            PrefabThumbnailService.ClearPersistentCache();
+            GUIUtility.ExitGUI();
         }
 
-        private static void DrawToggle(SerializedProperty property, string label, string tooltip)
+        internal static void ConfirmAndReset(PrefabThumbnailSettingsStorage storage)
         {
-            EditorGUILayout.PropertyField(property, new GUIContent(label, tooltip));
+            if (!EditorUtility.DisplayDialog(
+                    "Reset Prefab Thumbnail Settings",
+                    "Reset all Prefab Thumbnail settings to their default values? You can undo this.",
+                    "Reset",
+                    "Cancel"))
+                return;
+
+            ProjectSettingsUndoUtility.ResetToDefaultsWithUndo(
+                storage,
+                "Reset Prefab Thumbnail Settings",
+                storage.ResetToDefaults,
+                () => SaveAndNotify(storage));
+            GUI.FocusControl(null);
+            GUIUtility.ExitGUI();
         }
 
-        private static void DrawIntSlider(SerializedProperty property, string label, int min, int max)
-        {
-            EditorGUILayout.IntSlider(property, min, max, new GUIContent(label));
-        }
-
-        private static void DrawFloatSlider(SerializedProperty property, string label, float min, float max)
-        {
-            EditorGUILayout.Slider(property, min, max, new GUIContent(label));
-        }
-
-        private static void SaveAndNotify(PrefabThumbnailSettingsStorage storage)
+        internal static void SaveAndNotify(PrefabThumbnailSettingsStorage storage)
         {
             storage.SaveStorage();
             PrefabThumbnailSettings.NotifyChanged();
         }
+        #endregion
     }
 }

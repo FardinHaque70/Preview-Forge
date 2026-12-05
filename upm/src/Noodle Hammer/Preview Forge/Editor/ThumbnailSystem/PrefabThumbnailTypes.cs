@@ -9,6 +9,7 @@ namespace NoodleHammer.PreviewForge.Editor
         Unsupported = 0,
         ParticlePrefab = 1,
         UiPrefab = 2,
+        VfxPrefab = 3,
     }
 
     internal enum PrefabThumbnailBadgeType
@@ -16,6 +17,8 @@ namespace NoodleHammer.PreviewForge.Editor
         None = 0,
         Particle = 1,
         Ui = 2,
+        Vfx = 3,
+        VfxGraph = 4,
     }
 
     internal enum PrefabThumbnailSurface
@@ -104,9 +107,11 @@ namespace NoodleHammer.PreviewForge.Editor
         Texture2D Render(string assetPath, PrefabThumbnailSurface surface);
     }
 
-    // Renderers whose work can be spread across editor updates. Render() stays available for synchronous callers.
+    // Renderers whose work can be spread across editor updates. Render() stays available for synchronous callers
+    // unless RequiresEditorUpdates is true: then the render needs real editor frames and only runs as a job.
     internal interface IIncrementalPrefabThumbnailRenderer
     {
+        bool RequiresEditorUpdates { get; }
         PrefabThumbnailRenderJob BeginRender(string assetPath, PrefabThumbnailSurface surface);
     }
 

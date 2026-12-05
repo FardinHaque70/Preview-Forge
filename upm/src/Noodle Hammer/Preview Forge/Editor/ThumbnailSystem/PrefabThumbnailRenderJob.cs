@@ -4,12 +4,16 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 // Runs a thumbnail render as a resumable routine so a heavy render can be spread across editor updates
-// instead of blocking one update. Routines yield null at checkpoints and may yield nested routines.
+// instead of blocking one update. Routines yield null at checkpoints, may yield nested routines, and yield
+// WaitForNextEditorUpdate when they need the engine to run a frame first (GPU-simulated VFX).
 
 namespace NoodleHammer.PreviewForge.Editor
 {
     internal sealed class PrefabThumbnailRenderJob : IDisposable
     {
+        // Ends the current slice; the routine resumes on a later editor update.
+        internal static readonly object WaitForNextEditorUpdate = new object();
+
         private readonly Stack<IEnumerator> _routines = new Stack<IEnumerator>(8);
         private readonly Func<Texture2D> _takeResult;
         private readonly Action _cleanup;
@@ -67,6 +71,12 @@ namespace NoodleHammer.PreviewForge.Editor
                     }
 
                     double now = EditorApplication.timeSinceStartup;
+                    if (ReferenceEquals(top.Current, WaitForNextEditorUpdate))
+                    {
+                        _workSeconds += now - sliceStart;
+                        return false;
+                    }
+
                     if (_workSeconds + (now - sliceStart) >= _timeoutSeconds)
                     {
                         _onTimedOut?.Invoke();

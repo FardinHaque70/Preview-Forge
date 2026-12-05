@@ -463,6 +463,34 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
         }
 
         [Test]
+        public void SupportIndex_IgnoresV1FilesThatListedVfxPrefabsAsUnsupported()
+        {
+            string tempDirectory = Path.Combine(Path.GetTempPath(), "PreviewForgeTests", System.Guid.NewGuid().ToString("N"));
+            string guid = AssetDatabase.AssetPathToGUID("Assets");
+            try
+            {
+                Assume.That(guid, Is.Not.Empty);
+                PrefabThumbnailSupportIndex.SetDirectoryOverrideForTests(tempDirectory);
+                PrefabThumbnailSupportIndex.Set(guid, PrefabThumbnailAssetKind.Unsupported, "hash-a");
+                PrefabThumbnailSupportIndex.SaveIfDirty();
+
+                string indexPath = Directory.GetFiles(tempDirectory, "support-index.txt", SearchOption.AllDirectories)[0];
+                string[] lines = File.ReadAllLines(indexPath);
+                lines[0] = "preview-forge-support-index-v1";
+                File.WriteAllLines(indexPath, lines);
+
+                PrefabThumbnailSupportIndex.ResetForTests();
+                Assert.That(PrefabThumbnailSupportIndex.TryGetKind(guid, "hash-a", out _), Is.False);
+            }
+            finally
+            {
+                PrefabThumbnailSupportIndex.SetDirectoryOverrideForTests(null);
+                if (Directory.Exists(tempDirectory))
+                    Directory.Delete(tempDirectory, true);
+            }
+        }
+
+        [Test]
         public void PersistentCache_SaveRemovesSupersededRendersForSameSurface()
         {
             string tempDirectory = Path.Combine(Path.GetTempPath(), "PreviewForgeTests", System.Guid.NewGuid().ToString("N"));
@@ -1243,6 +1271,30 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
             Assert.That(job.IsDone, Is.True);
         }
 
+        [Test]
+        public void RenderJob_WaitForNextEditorUpdateEndsTheSlice()
+        {
+            int resumed = 0;
+            PrefabThumbnailRenderJob job = new PrefabThumbnailRenderJob(
+                WaitingRoutine(() => resumed++),
+                () => null,
+                () => { },
+                timeoutSeconds: 60.0,
+                onTimedOut: null);
+
+            Assert.That(job.Step(10.0), Is.False, "The wait token must end the slice even with time left.");
+            Assert.That(resumed, Is.EqualTo(0));
+            Assert.That(job.Step(10.0), Is.True);
+            Assert.That(resumed, Is.EqualTo(1));
+            job.Dispose();
+        }
+
+        private static IEnumerator WaitingRoutine(Action onResumed)
+        {
+            yield return PrefabThumbnailRenderJob.WaitForNextEditorUpdate;
+            onResumed();
+        }
+
         private static IEnumerator CountingRoutine(int checkpoints, Action onFinished)
         {
             for (int i = 0; i < checkpoints; i++)
@@ -1287,6 +1339,205 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
             Assert.That(ParticlePrefabPreviewSession.TryBuildTrimmedBounds(samples.GetRange(0, 4), 0.92f, out _), Is.False,
                 "Too few samples to trim should fall back to the full bounds.");
         }
+
+        #region VFX Graph
+
+        [Test]
+        public void BadgeResolver_VfxPrefab_ResolvesVfxBadge()
+        {
+            Assert.That(
+                PrefabThumbnailBadgeResolver.Resolve(PrefabThumbnailAssetKind.VfxPrefab),
+                Is.EqualTo(PrefabThumbnailBadgeType.Vfx));
+        }
+
+        [Test]
+        public void BadgeResolver_VfxGraphAsset_ResolvesGraphBadgeAndPrefabKeepsComponentBadge()
+        {
+            Assert.That(
+                PrefabThumbnailBadgeResolver.Resolve(PrefabThumbnailAssetKind.VfxPrefab, "Assets/Fx/Hit.vfx"),
+                Is.EqualTo(PrefabThumbnailBadgeType.VfxGraph));
+            Assert.That(
+                PrefabThumbnailBadgeResolver.Resolve(PrefabThumbnailAssetKind.VfxPrefab, "Assets/Fx/Hit.prefab"),
+                Is.EqualTo(PrefabThumbnailBadgeType.Vfx));
+            Assert.That(
+                PrefabThumbnailBadgeResolver.Resolve(PrefabThumbnailAssetKind.ParticlePrefab, "Assets/Fx/Hit.prefab"),
+                Is.EqualTo(PrefabThumbnailBadgeType.Particle));
+        }
+
+        [Test]
+        public void VfxDetection_VisualEffectWithoutAsset_IsNotVfxPrefab()
+        {
+            GameObject root = new GameObject("VfxRoot");
+            try
+            {
+                GameObject child = new GameObject("VfxChild");
+                child.transform.SetParent(root.transform, false);
+                child.AddComponent<UnityEngine.VFX.VisualEffect>();
+
+                Assert.That(PrefabThumbnailDetection.IsVfxPrefab(root), Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void RendererRegistry_VfxPrefab_ResolvesQueuedVfxRenderer()
+        {
+            string[] guids = AssetDatabase.FindAssets("t:VisualEffectAsset");
+            if (guids.Length == 0)
+                Assert.Ignore("No VFX Graph asset in this project.");
+
+            var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.VFX.VisualEffectAsset>(AssetDatabase.GUIDToAssetPath(guids[0]));
+            GameObject root = new GameObject("VfxRoot");
+            try
+            {
+                GameObject child = new GameObject("VfxChild");
+                child.transform.SetParent(root.transform, false);
+                child.AddComponent<UnityEngine.VFX.VisualEffect>().visualEffectAsset = asset;
+
+                IPrefabThumbnailRenderer renderer = PrefabThumbnailRendererRegistry.FindBestRenderer(
+                    root,
+                    guid: "vfx-guid",
+                    assetPath: "Assets/Vfx.prefab",
+                    out PrefabThumbnailSupportInfo supportInfo);
+
+                Assert.That(renderer, Is.TypeOf<VfxPrefabThumbnailRenderer>());
+                Assert.That(supportInfo.AssetKind, Is.EqualTo(PrefabThumbnailAssetKind.VfxPrefab));
+                Assert.That(((IIncrementalPrefabThumbnailRenderer)renderer).RequiresEditorUpdates, Is.True,
+                    "VFX Graph steps need engine frames, so modal batches must queue these.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void RendererRegistry_VfxGraphAsset_ResolvesVfxRendererWithoutPrefab()
+        {
+            string[] guids = AssetDatabase.FindAssets("t:VisualEffectAsset");
+            if (guids.Length == 0)
+                Assert.Ignore("No VFX Graph asset in this project.");
+
+            string graphPath = AssetDatabase.GUIDToAssetPath(guids[0]);
+            IPrefabThumbnailRenderer renderer = PrefabThumbnailRendererRegistry.FindBestRenderer(
+                null,
+                guid: guids[0],
+                assetPath: graphPath,
+                out PrefabThumbnailSupportInfo supportInfo);
+
+            Assert.That(renderer, Is.TypeOf<VfxPrefabThumbnailRenderer>());
+            Assert.That(supportInfo.AssetKind, Is.EqualTo(PrefabThumbnailAssetKind.VfxPrefab));
+        }
+
+        [Test]
+        public void RendererRegistry_MissingVfxGraphAsset_IsUnsupported()
+        {
+            IPrefabThumbnailRenderer renderer = PrefabThumbnailRendererRegistry.FindBestRenderer(
+                null,
+                guid: "missing-vfx-guid",
+                assetPath: "Assets/Definitely/Not/A/Real/Graph.vfx",
+                out PrefabThumbnailSupportInfo supportInfo);
+
+            Assert.That(renderer, Is.Null);
+            Assert.That(supportInfo.Supported, Is.False);
+        }
+
+        [Test]
+        public void ThumbnailAssetPath_AcceptsPrefabsAndVfxGraphsOnly()
+        {
+            Assert.That(PrefabThumbnailDetection.IsThumbnailAssetPath("Assets/Fx/Hit.prefab"), Is.True);
+            Assert.That(PrefabThumbnailDetection.IsThumbnailAssetPath("Assets/Fx/Hit.VFX"), Is.True);
+            Assert.That(PrefabThumbnailDetection.IsThumbnailAssetPath("Assets/Fx/Hit.vfxoperator"), Is.False);
+            Assert.That(PrefabThumbnailDetection.IsThumbnailAssetPath("Assets/Fx/Hit.mat"), Is.False);
+            Assert.That(PrefabThumbnailDetection.IsThumbnailAssetPath(null), Is.False);
+        }
+
+        [Test]
+        public void VfxPixels_ClearFrameHasNoVisiblePixels()
+        {
+            Color32 clear = new Color32(40, 40, 40, 255);
+            Color32[] pixels = FilledPixels(16, 16, clear);
+
+            Assert.That(VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(pixels, 16, 16, clear, null, out _, out _), Is.False);
+        }
+
+        [Test]
+        public void VfxPixels_LitBlockReportsItsRect()
+        {
+            Color32 clear = new Color32(40, 40, 40, 255);
+            Color32[] pixels = FilledPixels(16, 16, clear);
+            for (int y = 4; y < 8; y++)
+                for (int x = 2; x < 6; x++)
+                    pixels[y * 16 + x] = new Color32(200, 60, 60, 255);
+
+            Assert.That(VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(pixels, 16, 16, clear, null, out float score, out Rect rect), Is.True);
+            Assert.That(score, Is.GreaterThan(0f));
+            Assert.That(rect.xMin, Is.EqualTo(2f / 16f).Within(0.0001f));
+            Assert.That(rect.yMin, Is.EqualTo(4f / 16f).Within(0.0001f));
+            Assert.That(rect.xMax, Is.EqualTo(6f / 16f).Within(0.0001f));
+            Assert.That(rect.yMax, Is.EqualTo(8f / 16f).Within(0.0001f));
+        }
+
+        [Test]
+        public void VfxPixels_BaselineHidesStaticBackdrop()
+        {
+            // A distortion output drawing a flat backdrop must not count as the effect once it is the baseline.
+            Color32 clear = new Color32(40, 40, 40, 255);
+            Color32[] backdrop = FilledPixels(8, 8, new Color32(128, 128, 128, 255));
+
+            Assert.That(VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(backdrop, 8, 8, clear, null, out _, out _), Is.True);
+            Assert.That(VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(backdrop, 8, 8, clear, backdrop, out _, out _), Is.False);
+        }
+
+        [Test]
+        public void VfxPixels_BlownOutFlashScoresBelowColoredFrame()
+        {
+            Color32 clear = new Color32(0, 0, 0, 255);
+            Color32[] flash = FilledPixels(8, 8, new Color32(255, 255, 255, 255));
+            Color32[] colored = FilledPixels(8, 8, new Color32(200, 80, 40, 255));
+
+            VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(flash, 8, 8, clear, null, out float flashScore, out _);
+            VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(colored, 8, 8, clear, null, out float coloredScore, out _);
+            Assert.That(flashScore, Is.LessThan(coloredScore));
+        }
+
+        [Test]
+        public void VfxPixels_EndsSettledNeedsSeveralEqualFrames()
+        {
+            var frames = new System.Collections.Generic.List<Color32[]>();
+            for (int i = 0; i < 4; i++)
+                frames.Add(FilledPixels(4, 4, new Color32(90, 90, 90, 255)));
+
+            Assert.That(VfxPrefabThumbnailRenderer.EndsSettled(frames), Is.False, "Too few frames to call it settled.");
+
+            frames.Add(FilledPixels(4, 4, new Color32(90, 90, 90, 255)));
+            Assert.That(VfxPrefabThumbnailRenderer.EndsSettled(frames), Is.True);
+
+            frames.Add(FilledPixels(4, 4, new Color32(160, 90, 90, 255)));
+            Assert.That(VfxPrefabThumbnailRenderer.EndsSettled(frames), Is.False);
+        }
+
+        [Test]
+        public void VfxPixels_TouchesEdgeOnlyAtFrameBorder()
+        {
+            Assert.That(VfxPrefabThumbnailRenderer.TouchesEdge(Rect.MinMaxRect(0.2f, 0.2f, 0.8f, 0.8f)), Is.False);
+            Assert.That(VfxPrefabThumbnailRenderer.TouchesEdge(Rect.MinMaxRect(0f, 0.2f, 0.8f, 0.8f)), Is.True);
+            Assert.That(VfxPrefabThumbnailRenderer.TouchesEdge(Rect.MinMaxRect(0.2f, 0.2f, 0.8f, 1f)), Is.True);
+        }
+
+        private static Color32[] FilledPixels(int width, int height, Color32 color)
+        {
+            Color32[] pixels = new Color32[width * height];
+            for (int i = 0; i < pixels.Length; i++)
+                pixels[i] = color;
+
+            return pixels;
+        }
+
+        #endregion
 
         // Lifecycle tests shut the shared service down; bring it back so the open editor keeps drawing thumbnails.
         private static void RestoreLiveThumbnailService()

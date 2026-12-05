@@ -21,7 +21,7 @@ namespace NoodleHammer.PreviewForge.Editor
             if (ContainsSettingsAsset(importedAssets))
                 PrefabThumbnailSettings.NotifyChanged();
 
-            if (ContainsPrefabPath(deletedAssets))
+            if (ContainsThumbnailAssetPath(deletedAssets))
             {
                 PrefabThumbnailPersistentCache.PruneMissingAssets();
                 changed = true;
@@ -43,7 +43,7 @@ namespace NoodleHammer.PreviewForge.Editor
                 if (string.IsNullOrEmpty(path))
                     continue;
 
-                if (!path.EndsWith(".prefab", System.StringComparison.OrdinalIgnoreCase))
+                if (!PrefabThumbnailDetection.IsThumbnailAssetPath(path))
                     continue;
 
                 PrefabThumbnailService.InvalidateSupportCacheForPath(path);
@@ -69,7 +69,7 @@ namespace NoodleHammer.PreviewForge.Editor
             return false;
         }
 
-        private static bool ContainsPrefabPath(string[] paths)
+        private static bool ContainsThumbnailAssetPath(string[] paths)
         {
             if (paths == null)
                 return false;
@@ -77,11 +77,8 @@ namespace NoodleHammer.PreviewForge.Editor
             for (int i = 0; i < paths.Length; i++)
             {
                 string path = paths[i];
-                if (!string.IsNullOrEmpty(path)
-                    && path.EndsWith(".prefab", System.StringComparison.OrdinalIgnoreCase))
-                {
+                if (PrefabThumbnailDetection.IsThumbnailAssetPath(path))
                     return true;
-                }
             }
 
             return false;
