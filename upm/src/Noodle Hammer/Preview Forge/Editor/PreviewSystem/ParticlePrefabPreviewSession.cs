@@ -219,6 +219,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			_preview.camera.nearClipPlane = 0.01f;
 			_preview.camera.farClipPlane = 1000f;
 			_preview.camera.orthographic = false;
+			PreviewCameraSceneTextures.Enable(_preview.camera);
 			PreviewLightingSystem.EnsureSunLight(_preview, ref _sunLight);
 			PreviewLightingSystem.EnsureRimLight(_preview, ref _rimLight);
 

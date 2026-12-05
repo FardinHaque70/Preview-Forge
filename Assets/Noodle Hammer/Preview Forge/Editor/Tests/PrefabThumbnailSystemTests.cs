@@ -1461,7 +1461,7 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
             Color32 clear = new Color32(40, 40, 40, 255);
             Color32[] pixels = FilledPixels(16, 16, clear);
 
-            Assert.That(VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(pixels, 16, 16, clear, null, out _, out _), Is.False);
+            Assert.That(ThumbnailPixelFraming.TryMeasureVisiblePixels(pixels, 16, 16, clear, null, out _, out _), Is.False);
         }
 
         [Test]
@@ -1473,7 +1473,7 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
                 for (int x = 2; x < 6; x++)
                     pixels[y * 16 + x] = new Color32(200, 60, 60, 255);
 
-            Assert.That(VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(pixels, 16, 16, clear, null, out float score, out Rect rect), Is.True);
+            Assert.That(ThumbnailPixelFraming.TryMeasureVisiblePixels(pixels, 16, 16, clear, null, out float score, out Rect rect), Is.True);
             Assert.That(score, Is.GreaterThan(0f));
             Assert.That(rect.xMin, Is.EqualTo(2f / 16f).Within(0.0001f));
             Assert.That(rect.yMin, Is.EqualTo(4f / 16f).Within(0.0001f));
@@ -1488,8 +1488,8 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
             Color32 clear = new Color32(40, 40, 40, 255);
             Color32[] backdrop = FilledPixels(8, 8, new Color32(128, 128, 128, 255));
 
-            Assert.That(VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(backdrop, 8, 8, clear, null, out _, out _), Is.True);
-            Assert.That(VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(backdrop, 8, 8, clear, backdrop, out _, out _), Is.False);
+            Assert.That(ThumbnailPixelFraming.TryMeasureVisiblePixels(backdrop, 8, 8, clear, null, out _, out _), Is.True);
+            Assert.That(ThumbnailPixelFraming.TryMeasureVisiblePixels(backdrop, 8, 8, clear, backdrop, out _, out _), Is.False);
         }
 
         [Test]
@@ -1499,8 +1499,8 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
             Color32[] flash = FilledPixels(8, 8, new Color32(255, 255, 255, 255));
             Color32[] colored = FilledPixels(8, 8, new Color32(200, 80, 40, 255));
 
-            VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(flash, 8, 8, clear, null, out float flashScore, out _);
-            VfxPrefabThumbnailRenderer.TryMeasureVisiblePixels(colored, 8, 8, clear, null, out float coloredScore, out _);
+            ThumbnailPixelFraming.TryMeasureVisiblePixels(flash, 8, 8, clear, null, out float flashScore, out _);
+            ThumbnailPixelFraming.TryMeasureVisiblePixels(colored, 8, 8, clear, null, out float coloredScore, out _);
             Assert.That(flashScore, Is.LessThan(coloredScore));
         }
 
@@ -1523,9 +1523,9 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
         [Test]
         public void VfxPixels_TouchesEdgeOnlyAtFrameBorder()
         {
-            Assert.That(VfxPrefabThumbnailRenderer.TouchesEdge(Rect.MinMaxRect(0.2f, 0.2f, 0.8f, 0.8f)), Is.False);
-            Assert.That(VfxPrefabThumbnailRenderer.TouchesEdge(Rect.MinMaxRect(0f, 0.2f, 0.8f, 0.8f)), Is.True);
-            Assert.That(VfxPrefabThumbnailRenderer.TouchesEdge(Rect.MinMaxRect(0.2f, 0.2f, 0.8f, 1f)), Is.True);
+            Assert.That(ThumbnailPixelFraming.TouchesEdge(Rect.MinMaxRect(0.2f, 0.2f, 0.8f, 0.8f)), Is.False);
+            Assert.That(ThumbnailPixelFraming.TouchesEdge(Rect.MinMaxRect(0f, 0.2f, 0.8f, 0.8f)), Is.True);
+            Assert.That(ThumbnailPixelFraming.TouchesEdge(Rect.MinMaxRect(0.2f, 0.2f, 0.8f, 1f)), Is.True);
         }
 
         private static Color32[] FilledPixels(int width, int height, Color32 color)

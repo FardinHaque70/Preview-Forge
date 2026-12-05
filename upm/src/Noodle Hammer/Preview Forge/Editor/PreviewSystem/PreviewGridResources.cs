@@ -29,7 +29,7 @@ namespace NoodleHammer.PreviewForge.Editor
             BuildStylizedGridMesh(mesh, halfSize, step, alpha, is2D);
         }
 
-        internal static void EnsureGridMaterial(ref Material material)
+        internal static void EnsureGridMaterial(ref Material material, int renderQueue)
         {
             if (material != null)
                 return;
@@ -44,7 +44,7 @@ namespace NoodleHammer.PreviewForge.Editor
             material.SetInt("_ZTest", (int)CompareFunction.LessEqual);
             material.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
             material.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
-            material.renderQueue = 2999;
+            material.renderQueue = renderQueue;
         }
 
         private static void BuildGridMesh(Mesh mesh, float halfSize, float step, float alpha, bool is2D)

@@ -31,7 +31,7 @@ namespace NoodleHammer.PreviewForge.Editor
         public const float D_RenderBudgetMs = 12f;
         public const int D_MemoryCacheMaxEntries = 200;
 
-        private const string SettingsTokenVersion = "prefab-thumb-v3";
+        private const string SettingsTokenVersion = "prefab-thumb-v5";
 
         public static event Action SettingsChanged;
 

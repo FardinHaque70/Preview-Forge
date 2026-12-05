@@ -32,6 +32,16 @@ namespace NoodleHammer.PreviewForge.Editor
         private const float MinInViewAfterFill = 0.82f;
         private const int FillSafetyIterations = 4;
         private const uint DeterministicSeedBase = 101u;
+        private const int MaxPixelCandidatesByLiveCount = 6;
+        private const int MaxPixelCandidatesByCoverage = 3;
+        private const float MinPixelCandidateSeparation = 0.12f;
+        // Thin or sparse particles can fall below one probe pixel, so particle probes are larger than VFX ones.
+        private const int ProbeSize = 128;
+        private const float UnclampedMaxParticleSize = 100f;
+        // Probe distances as multiples of the bounds fit: wider first so nothing outside the bounds is clipped,
+        // then closer for effects too small or faint to register from the fit distance.
+        private static readonly float[] ProbeDistanceScales = { 1.5f, 1f, 0.5f, 0.25f };
+        private const int PixelRefinePasses = 2;
         private static readonly int GameObjectWorldPositionShaderId = Shader.PropertyToID("_GameObjectWorldPosition");
 
         private static readonly ParticleSystem.Particle[] ParticleBuffer = new ParticleSystem.Particle[MaxParticleBuffer];
@@ -67,6 +77,8 @@ namespace NoodleHammer.PreviewForge.Editor
             public Quaternion RootRotation;
             public float Elapsed;
             public bool FirstStep;
+            public Texture2D Probe;
+            public CameraPose Pose;
             public Texture2D Result;
 
             public Camera Camera => Preview.camera;
@@ -84,6 +96,12 @@ namespace NoodleHammer.PreviewForge.Editor
                 {
                     Object.DestroyImmediate(Result);
                     Result = null;
+                }
+
+                if (Probe != null)
+                {
+                    Object.DestroyImmediate(Probe);
+                    Probe = null;
                 }
 
                 if (Preview != null)
@@ -104,6 +122,16 @@ namespace NoodleHammer.PreviewForge.Editor
         {
             public bool Found;
             public ParticleFrameCandidate Candidate;
+            // Every frame sampled during the search; the pixel pass picks its contenders from here.
+            public List<ParticleFrameCandidate> Pool;
+        }
+
+        // Where the camera looks, how far back it sits, and the content depth that sets its clip planes.
+        private struct CameraPose
+        {
+            public Vector3 Pivot;
+            public float Distance;
+            public float Depth;
         }
 
         private sealed class ScanState
@@ -158,14 +186,18 @@ namespace NoodleHammer.PreviewForge.Editor
             ctx.Preview = new PreviewRenderUtility(true);
             ctx.Preview.camera.clearFlags = CameraClearFlags.SolidColor;
             ctx.Preview.camera.backgroundColor = PrefabThumbnailSettings.BackgroundColor;
+            PreviewCameraSceneTextures.Enable(ctx.Preview.camera);
             ctx.Preview.cameraFieldOfView = PrefabThumbnailSettings.CameraFov;
             ctx.Preview.camera.nearClipPlane = 0.01f;
             ctx.Preview.camera.farClipPlane = 1000f;
             ctx.Preview.lights[0].intensity = 1.3f;
+            ctx.Preview.lights[0].transform.rotation = MainLightRotation;
             ctx.Preview.lights[1].intensity = 0f;
             ctx.Preview.AddSingleGO(ctx.Instance);
+            ctx.Probe = new Texture2D(ProbeSize, ProbeSize, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
 
             ctx.Renderers = ctx.Instance.GetComponentsInChildren<Renderer>(true);
+            LiftScreenSizeClamp(ctx.Renderers);
             ctx.RendererStates = CaptureRendererEnabledStates(ctx.Renderers);
             PreviewRenderCompatibilityUtility.SetRenderersEnabled(ctx.Renderers, false);
 
@@ -179,7 +211,7 @@ namespace NoodleHammer.PreviewForge.Editor
                 ResetSimulation(ctx);
                 yield return AdvanceSimulationRoutine(ctx, cachedSolve.Time);
                 yield return null;
-                FrameCamera(ctx.Camera, ctx.Preview.lights[0], cachedSolve.Bounds, ctx.NeedsMotion, applyTargetFill: true);
+                SetPose(ctx, cachedSolve.Pose);
                 ctx.Result = RenderCurrentFrame(ctx, thumbnailSize, cachedSolve.Time);
                 yield break;
             }
@@ -187,6 +219,8 @@ namespace NoodleHammer.PreviewForge.Editor
             float coarseScanMax = Mathf.Min(GetScanMaxSeconds(ctx.Systems, useMaxLifetime: false), PrefabThumbnailSettings.ScanMaxSeconds);
             CandidateResult best = new CandidateResult();
             yield return FindBestCandidateRoutine(ctx, coarseScanMax, best);
+            if (best.Found)
+                yield return PickMostVisibleCandidateRoutine(ctx, best);
 
             float targetTime = best.Found ? best.Candidate.Time : CoarseSampleStep;
             Bounds targetBounds = best.Found ? best.Candidate.Bounds : new Bounds(Vector3.zero, Vector3.one * 2f);
@@ -211,11 +245,17 @@ namespace NoodleHammer.PreviewForge.Editor
             if (targetBounds.size.sqrMagnitude <= 0.0001f)
                 targetBounds = ComputeVisualBounds(ctx.Systems);
 
-            StoreFrameSolve(frameSolveKey, targetTime, targetBounds);
+            // Frame what actually renders: particle bounds include transparent sprite padding and faint particles.
+            // Fall back to the bounds-based fill when the probe sees nothing against the background.
+            yield return null;
+            ctx.Pose = FrameCamera(ctx.Camera, targetBounds, ctx.NeedsMotion, applyTargetFill: false);
+            if (!FrameVisiblePixels(ctx, targetTime))
+                ctx.Pose = FrameCamera(ctx.Camera, targetBounds, ctx.NeedsMotion, applyTargetFill: true);
+
+            StoreFrameSolve(frameSolveKey, targetTime, ctx.Pose);
 
             // Start the final render in a fresh slice; it can't be split further.
             yield return null;
-            FrameCamera(ctx.Camera, ctx.Preview.lights[0], targetBounds, ctx.NeedsMotion, applyTargetFill: true);
             ctx.Result = RenderCurrentFrame(ctx, thumbnailSize, targetTime);
         }
 
@@ -226,12 +266,12 @@ namespace NoodleHammer.PreviewForge.Editor
         private readonly struct FrameSolve
         {
             public readonly float Time;
-            public readonly Bounds Bounds;
+            public readonly CameraPose Pose;
 
-            public FrameSolve(float time, Bounds bounds)
+            public FrameSolve(float time, CameraPose pose)
             {
                 Time = time;
-                Bounds = bounds;
+                Pose = pose;
             }
         }
 
@@ -260,7 +300,7 @@ namespace NoodleHammer.PreviewForge.Editor
             return key != null && FrameSolves.TryGetValue(key, out solve);
         }
 
-        private static void StoreFrameSolve(string key, float time, Bounds bounds)
+        private static void StoreFrameSolve(string key, float time, CameraPose pose)
         {
             if (key == null)
                 return;
@@ -268,7 +308,7 @@ namespace NoodleHammer.PreviewForge.Editor
             if (FrameSolves.Count >= MaxFrameSolveEntries)
                 FrameSolves.Clear();
 
-            FrameSolves[key] = new FrameSolve(time, bounds);
+            FrameSolves[key] = new FrameSolve(time, pose);
         }
 
         #endregion
@@ -298,6 +338,7 @@ namespace NoodleHammer.PreviewForge.Editor
 
             List<ParticleFrameCandidate> allCandidates = new List<ParticleFrameCandidate>(coarseCandidates.Count + 128);
             allCandidates.AddRange(coarseCandidates);
+            result.Pool = allCandidates;
 
             float earlyBurstEnd = Mathf.Min(scanMax, EarlyBurstScanSeconds);
             if (earlyBurstEnd > 0.0001f)
@@ -516,7 +557,7 @@ namespace NoodleHammer.PreviewForge.Editor
                     scan.PeakLiveCount = liveCount;
 
                 Bounds bounds = ComputeVisualBounds(ctx.Systems);
-                FrameCamera(ctx.Camera, null, bounds, ctx.NeedsMotion, applyTargetFill: false);
+                FrameCamera(ctx.Camera, bounds, ctx.NeedsMotion, applyTargetFill: false);
                 EstimateVisibilityMetrics(ctx.Camera, bounds, out float coverage, out float inViewRatio, out float centerBias);
 
                 ParticleFrameCandidate candidate = new ParticleFrameCandidate(
@@ -573,7 +614,7 @@ namespace NoodleHammer.PreviewForge.Editor
                 yield break;
 
             Bounds bounds = ComputeVisualBounds(ctx.Systems);
-            FrameCamera(ctx.Camera, null, bounds, ctx.NeedsMotion, applyTargetFill: false);
+            FrameCamera(ctx.Camera, bounds, ctx.NeedsMotion, applyTargetFill: false);
             EstimateVisibilityMetrics(ctx.Camera, bounds, out float coverage, out float inViewRatio, out float centerBias);
             result.Candidate = new ParticleFrameCandidate(
                 clampedTime,
@@ -710,7 +751,7 @@ namespace NoodleHammer.PreviewForge.Editor
                     continue;
 
                 Bounds bounds = ComputeVisualBounds(ctx.Systems);
-                FrameCamera(ctx.Camera, null, bounds, ctx.NeedsMotion, applyTargetFill: false);
+                FrameCamera(ctx.Camera, bounds, ctx.NeedsMotion, applyTargetFill: false);
                 EstimateVisibilityMetrics(ctx.Camera, bounds, out float coverage, out _, out _);
                 if (coverage > 0.0001f)
                 {
@@ -723,48 +764,202 @@ namespace NoodleHammer.PreviewForge.Editor
 
         #endregion
 
+        #region Pixel Framing
+
+        // Renders the contenders from one shared camera and keeps the frame that shows the most: live particle
+        // counts include faded and tiny particles, while the probe sees what the thumbnail will actually show.
+        private static IEnumerator PickMostVisibleCandidateRoutine(RenderContext ctx, CandidateResult best)
+        {
+            List<ParticleFrameCandidate> contenders = SelectPixelContenders(best.Candidate, best.Pool);
+            if (contenders.Count <= 1)
+                yield break;
+
+            Bounds union = contenders[0].Bounds;
+            for (int i = 1; i < contenders.Count; i++)
+                union.Encapsulate(contenders[i].Bounds);
+
+            FrameCamera(ctx.Camera, union, ctx.NeedsMotion, applyTargetFill: false);
+            ResetSimulation(ctx);
+
+            float bestScore = 0f;
+            int bestIndex = -1;
+            for (int i = 0; i < contenders.Count; i++)
+            {
+                yield return AdvanceSimulationRoutine(ctx, contenders[i].Time);
+                if (TryProbe(ctx, contenders[i].Time, out float score, out _) && score > bestScore)
+                {
+                    bestScore = score;
+                    bestIndex = i;
+                }
+            }
+
+            if (bestIndex >= 0)
+                best.Candidate = contenders[bestIndex];
+        }
+
+        // The current pick, the frames with the most live particles and the frames with the widest bounds, kept
+        // apart in time so similar neighbouring frames don't crowd out other moments. Sorted by time so one
+        // simulation pass visits them all.
+        private static List<ParticleFrameCandidate> SelectPixelContenders(ParticleFrameCandidate current, List<ParticleFrameCandidate> pool)
+        {
+            List<ParticleFrameCandidate> contenders = new List<ParticleFrameCandidate> { current };
+            if (pool == null || pool.Count == 0)
+                return contenders;
+
+            List<ParticleFrameCandidate> sorted = new List<ParticleFrameCandidate>(pool);
+            sorted.Sort((a, b) => b.LiveCount != a.LiveCount ? b.LiveCount.CompareTo(a.LiveCount) : b.Coverage.CompareTo(a.Coverage));
+            AddSeparatedContenders(sorted, contenders, MaxPixelCandidatesByLiveCount);
+
+            sorted.Sort((a, b) => b.Coverage.CompareTo(a.Coverage));
+            AddSeparatedContenders(sorted, contenders, MaxPixelCandidatesByCoverage);
+
+            contenders.Sort((a, b) => a.Time.CompareTo(b.Time));
+            return contenders;
+        }
+
+        private static void AddSeparatedContenders(List<ParticleFrameCandidate> ranked, List<ParticleFrameCandidate> contenders, int maxToAdd)
+        {
+            int added = 0;
+            for (int i = 0; i < ranked.Count && added < maxToAdd; i++)
+            {
+                bool tooClose = false;
+                for (int j = 0; j < contenders.Count; j++)
+                {
+                    if (Mathf.Abs(contenders[j].Time - ranked[i].Time) < MinPixelCandidateSeparation)
+                    {
+                        tooClose = true;
+                        break;
+                    }
+                }
+
+                if (tooClose)
+                    continue;
+
+                contenders.Add(ranked[i]);
+                added++;
+            }
+        }
+
+        // Probes from the widest distance that shows something (see ProbeDistanceScales), re-aims at
+        // the lit area and moves in to the fill target, then backs off while the lit area touches the frame edge.
+        private static bool FrameVisiblePixels(RenderContext ctx, float frameTime)
+        {
+            CameraPose fit = ctx.Pose;
+            CameraPose pose = fit;
+            Rect visibleRect = default;
+            bool found = false;
+            for (int i = 0; i < ProbeDistanceScales.Length && !found; i++)
+            {
+                pose.Distance = fit.Distance * ProbeDistanceScales[i];
+                SetPose(ctx, pose);
+                found = TryProbe(ctx, frameTime, out _, out visibleRect);
+            }
+
+            if (!found)
+            {
+                SetPose(ctx, fit);
+                return false;
+            }
+
+            Quaternion rotation = GetCameraRotation();
+            for (int pass = 0; pass < PixelRefinePasses; pass++)
+            {
+                ThumbnailPixelFraming.RefinePose(visibleRect, pose.Pivot, pose.Distance, rotation, ctx.Camera.fieldOfView, out pose.Pivot, out pose.Distance);
+                SetPose(ctx, pose);
+                if (!TryProbe(ctx, frameTime, out _, out visibleRect))
+                {
+                    SetPose(ctx, fit);
+                    return false;
+                }
+
+                if (ThumbnailPixelFraming.TouchesEdge(visibleRect))
+                    break;
+            }
+
+            for (int i = 0; i < ThumbnailPixelFraming.MaxEdgeBackOffSteps && ThumbnailPixelFraming.TouchesEdge(visibleRect); i++)
+            {
+                pose.Distance *= ThumbnailPixelFraming.EdgeBackOffScale;
+                SetPose(ctx, pose);
+                if (!TryProbe(ctx, frameTime, out _, out visibleRect))
+                    break;
+            }
+
+            return true;
+        }
+
+        private static bool TryProbe(RenderContext ctx, float frameTime, out float score, out Rect visibleRect)
+        {
+            score = 0f;
+            visibleRect = default;
+            int size = ProbeSize;
+            if (!RenderInto(ctx, ctx.Probe, size, frameTime))
+                return false;
+
+            Color32 clear = PrefabThumbnailSettings.BackgroundColor;
+            return ThumbnailPixelFraming.TryMeasureVisiblePixels(ctx.Probe.GetPixels32(), size, size, clear, null, out score, out visibleRect);
+        }
+
+        #endregion
+
         private static Texture2D RenderCurrentFrame(RenderContext ctx, int thumbnailSize, float frameTime)
         {
+            Texture2D output = new Texture2D(thumbnailSize, thumbnailSize, TextureFormat.RGBA32, false)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                name = "ParticleThumbnail"
+            };
+
+            if (RenderInto(ctx, output, thumbnailSize, frameTime))
+                return output;
+
+            Object.DestroyImmediate(output);
+            return null;
+        }
+
+        private static bool RenderInto(RenderContext ctx, Texture2D destination, int size, float frameTime)
+        {
             PreviewRenderUtility preview = ctx.Preview;
-            Renderer[] renderers = ctx.Renderers;
-            IReadOnlyList<bool> rendererEnabledStates = ctx.RendererStates;
             using (PreviewRenderCompatibilityUtility.PushShaderTime(frameTime))
             {
-                SyncWorldPositionShaderOffsets(renderers);
+                SyncWorldPositionShaderOffsets(ctx.Renderers);
                 preview.camera.backgroundColor = PrefabThumbnailSettings.BackgroundColor;
-                preview.BeginPreview(new Rect(0f, 0f, thumbnailSize, thumbnailSize), GUIStyle.none);
-                using (PreviewRenderCompatibilityUtility.EnableRenderersScoped(renderers, rendererEnabledStates))
+                preview.BeginPreview(new Rect(0f, 0f, size, size), GUIStyle.none);
+                using (PreviewRenderCompatibilityUtility.EnableRenderersScoped(ctx.Renderers, ctx.RendererStates))
                 {
                     PreviewRenderCompatibilityUtility.RenderPreviewWithCameraPath(preview);
                 }
 
-                Texture result = preview.EndPreview();
-                if (result == null)
-                    return null;
+                Texture rendered = preview.EndPreview();
+                if (rendered == null)
+                    return false;
 
-                RenderTexture captureRt = RenderTexture.GetTemporary(thumbnailSize, thumbnailSize, 0, RenderTextureFormat.ARGB32);
+                RenderTexture captureRt = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32);
                 captureRt.filterMode = FilterMode.Bilinear;
-
                 RenderTexture previousActive = RenderTexture.active;
                 try
                 {
-                    Graphics.Blit(result, captureRt);
+                    Graphics.Blit(rendered, captureRt);
                     RenderTexture.active = captureRt;
-
-                    Texture2D output = new Texture2D(thumbnailSize, thumbnailSize, TextureFormat.RGBA32, false)
-                    {
-                        hideFlags = HideFlags.HideAndDontSave,
-                        name = "ParticleThumbnail"
-                    };
-                    output.ReadPixels(new Rect(0f, 0f, thumbnailSize, thumbnailSize), 0, 0);
-                    output.Apply(false, false);
-                    return output;
+                    destination.ReadPixels(new Rect(0f, 0f, size, size), 0, 0);
+                    destination.Apply(false, false);
+                    return true;
                 }
                 finally
                 {
                     RenderTexture.active = previousActive;
                     RenderTexture.ReleaseTemporary(captureRt);
                 }
+            }
+        }
+
+        // Max Particle Size caps each particle's size as a fraction of the screen. The thumbnail camera moves close on
+        // purpose, so the cap would shrink the effect relative to the frame; lift it on the temporary instance.
+        private static void LiftScreenSizeClamp(Renderer[] renderers)
+        {
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                if (renderers[i] is ParticleSystemRenderer particleRenderer)
+                    particleRenderer.maxParticleSize = Mathf.Max(particleRenderer.maxParticleSize, UnclampedMaxParticleSize);
             }
         }
 
@@ -1237,9 +1432,16 @@ namespace NoodleHammer.PreviewForge.Editor
             return 1f - Mathf.Clamp01(distance / 0.70710677f);
         }
 
-        private static void FrameCamera(Camera camera, Light mainLight, Bounds bounds, bool needsMotion, bool applyTargetFill)
+        private static readonly Quaternion MainLightRotation = Quaternion.Euler(35f, 45f, 0f);
+
+        private static Quaternion GetCameraRotation()
         {
-            Quaternion cameraRotation = Quaternion.Euler(PrefabThumbnailSettings.CameraPitch, PrefabThumbnailSettings.CameraYaw, 0f);
+            return Quaternion.Euler(PrefabThumbnailSettings.CameraPitch, PrefabThumbnailSettings.CameraYaw, 0f);
+        }
+
+        private static CameraPose FrameCamera(Camera camera, Bounds bounds, bool needsMotion, bool applyTargetFill)
+        {
+            Quaternion cameraRotation = GetCameraRotation();
             Vector3 forward = cameraRotation * Vector3.forward;
             Vector3 right = cameraRotation * Vector3.right;
             Vector3 up = cameraRotation * Vector3.up;
@@ -1256,8 +1458,6 @@ namespace NoodleHammer.PreviewForge.Editor
                 float padding = PrefabThumbnailSettings.MotionPadding;
                 distance = Mathf.Max((radius * (1.5f + padding)) / Mathf.Tan(halfFov), 0.3f);
                 maxDepth = radius * 3f;
-                camera.nearClipPlane = Mathf.Max(0.01f, distance - maxDepth);
-                camera.farClipPlane = distance + maxDepth + 1f;
             }
             else
             {
@@ -1282,15 +1482,25 @@ namespace NoodleHammer.PreviewForge.Editor
                         distance = Mathf.Lerp(distance, fitDistance, 0.5f);
                     }
                 }
-
-                camera.nearClipPlane = Mathf.Max(0.01f, distance - maxDepth - 0.5f);
-                camera.farClipPlane = distance + maxDepth + 1f;
             }
 
-            SetCameraPose(camera, center, forward, cameraRotation, distance);
+            CameraPose pose = new CameraPose { Pivot = center, Distance = distance, Depth = maxDepth };
+            ApplyPose(camera, pose);
+            return pose;
+        }
 
-            if (mainLight != null)
-                mainLight.transform.rotation = Quaternion.Euler(35f, 45f, 0f);
+        private static void SetPose(RenderContext ctx, CameraPose pose)
+        {
+            ctx.Pose = pose;
+            ApplyPose(ctx.Camera, pose);
+        }
+
+        private static void ApplyPose(Camera camera, CameraPose pose)
+        {
+            Quaternion cameraRotation = GetCameraRotation();
+            SetCameraPose(camera, pose.Pivot, cameraRotation * Vector3.forward, cameraRotation, pose.Distance);
+            camera.nearClipPlane = Mathf.Max(0.01f, pose.Distance - pose.Depth - 0.5f);
+            camera.farClipPlane = pose.Distance + pose.Depth + 1f;
         }
 
         private static float ComputeContainmentDistance(Camera camera, Bounds bounds, Vector3 right, Vector3 up, Vector3 forward, out float maxDepth)

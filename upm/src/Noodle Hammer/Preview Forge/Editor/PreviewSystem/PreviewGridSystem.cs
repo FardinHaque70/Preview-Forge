@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace NoodleHammer.PreviewForge.Editor
 {
@@ -92,7 +93,12 @@ namespace NoodleHammer.PreviewForge.Editor
 		private static readonly Queue<GridMeshCacheKey> MeshCacheOrder = new();
 		private static readonly Dictionary<AxisMarkerMeshCacheKey, Mesh> AxisMarkerMeshCache = new();
 		private static readonly Queue<AxisMarkerMeshCacheKey> AxisMarkerMeshCacheOrder = new();
+		// Two copies of the grid material that differ only in render queue (see SelectGridMaterial).
+		private static Material s_gridMaterialOpaqueRange;
+		private static Material s_gridMaterialTransparentRange;
 		private static Material s_gridMaterial;
+		private const int OpaqueRangeQueue = (int)RenderQueue.GeometryLast;
+		private const int TransparentRangeQueue = 2999;
 
 			internal static bool Draw(in PreviewGridDrawRequest request)
 			{
@@ -106,7 +112,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			PreviewGridProfile profile = request.ProfileOverride ?? PreviewSettings.SharedGridProfile;
 			profile = ClampProfile(profile);
 
-			PreviewGridResources.EnsureGridMaterial(ref s_gridMaterial);
+			s_gridMaterial = SelectGridMaterial(request.Preview.camera);
 			if (s_gridMaterial == null)
 				return false;
 
@@ -178,14 +184,36 @@ namespace NoodleHammer.PreviewForge.Editor
 			AxisMarkerMeshCacheOrder.Clear();
 		}
 
+		// With a solid background the grid draws at the end of the opaque range, so URP's opaque texture includes
+		// it and distortion or refraction effects bend it. A skybox draws after the opaque range and would paint
+		// over the grid (it writes no depth), so skybox previews keep the grid in the transparent range.
+		private static Material SelectGridMaterial(Camera camera)
+		{
+			if (camera != null && camera.clearFlags == CameraClearFlags.Skybox)
+			{
+				PreviewGridResources.EnsureGridMaterial(ref s_gridMaterialTransparentRange, TransparentRangeQueue);
+				return s_gridMaterialTransparentRange;
+			}
+
+			PreviewGridResources.EnsureGridMaterial(ref s_gridMaterialOpaqueRange, OpaqueRangeQueue);
+			return s_gridMaterialOpaqueRange;
+		}
+
+		private static void DestroyMaterial(ref Material material)
+		{
+			if (material == null)
+				return;
+
+			Object.DestroyImmediate(material);
+			material = null;
+		}
+
 		internal static void ShutdownForPlayModeTransition()
 		{
 			ClearMeshCache();
-			if (s_gridMaterial != null)
-			{
-				Object.DestroyImmediate(s_gridMaterial);
-				s_gridMaterial = null;
-			}
+			DestroyMaterial(ref s_gridMaterialOpaqueRange);
+			DestroyMaterial(ref s_gridMaterialTransparentRange);
+			s_gridMaterial = null;
 		}
 
 		private static PreviewGridProfile ClampProfile(PreviewGridProfile profile)

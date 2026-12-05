@@ -4,6 +4,7 @@
   "displayName": "Preview Forge",
   "description": "Editor-only Unity tools for asset thumbnails and custom previews, currently focused on particle prefabs and 3D assets.",
   "unity": "2022.3",
+  "license": "MIT",
   "keywords": [
     "unity",
     "editor",

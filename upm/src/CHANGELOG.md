@@ -4,6 +4,13 @@ All notable changes to this package are documented in this file.
 
 ## [1.1.54] - 2026-12-05
 
+- Particle thumbnails now frame what actually renders instead of particle positions and sizes. The renderer probes the chosen frame, re-aims at the visible pixels and moves in to the Fill Target, backing off if the effect touches the frame edge. Sprite padding, faint smoke and stray particles no longer leave the effect small or off-center. Thin or tiny effects are probed from closer when they don't register at the first distance.
+- Particle thumbnails now choose their frame by rendering the strongest candidate moments and keeping the one that shows the most, instead of relying on live particle count alone.
+- Particle thumbnails lift the renderer's Max Particle Size screen clamp on the temporary preview copy, so close framing no longer shrinks large particles. The prefab itself is not changed.
+- VFX Graph and particle thumbnails share one pixel measurement and framing helper. Remove the unused particle thumbnail scoring code.
+- Particle thumbnails and the particle Inspector preview now render distortion and soft-particle effects correctly, even when the project's URP asset has Opaque Texture or Depth Texture turned off. Only the hidden preview camera requests the textures; the pipeline asset and project settings are not changed. Previously these effects drew dark or grey squares. On the Built-in pipeline, the preview camera now renders a depth texture so soft particles fade correctly. HDRP already provides both textures.
+- The preview grid now shows through distortion and refraction effects. On a solid background it draws at the end of the opaque render queue, so it is part of the scene color those effects sample. Previews with a skybox keep the grid in the transparent queue, because the skybox would otherwise draw over it.
+- Existing thumbnails re-render once to pick up the new framing and the distortion fix.
 - Cache the Preview Forge settings assets in memory instead of loading them from the AssetDatabase on every read. Project-window drawing and preview repaints read settings many times per frame. The cache refreshes when a settings asset is imported, moved or deleted.
 - Cache render pipeline detection until the active pipeline asset changes or is edited, instead of creating a `SerializedObject` on every check. URP 2D detection now uses the same cached result.
 - Model previews now redraw turntable spin, camera smoothing and animation playback at the Preview FPS setting instead of on every editor update. Animated previews stay registered for updates instead of unregistering and re-registering every tick. Turntable and animation speed stay in real time at low FPS settings.
@@ -14,6 +21,12 @@ All notable changes to this package are documented in this file.
 - Grid opacity in previews is now applied per draw call with a material property block instead of changing the shared grid material.
 - Skip diagnostic message building and hierarchy scans in the model preview, model importer preview and preview auto-selector unless Log Diagnostics is on. Remove the unused particle trace logger.
 - Particle preview Movement Speed and Shape Size fields now apply when you press Enter or leave the field, instead of restarting the motion on every keystroke.
+- Add a Preview Forge landing page in Project Settings (previously blank) with on/off switches for Inspector previews and Project window thumbnails, links to each settings page, a Log Diagnostics toggle, reset buttons, and documentation links.
+- Reorganize Prefab Preview settings into General, Lighting and Viewport tabs. Each default toolbar state now sits next to the feature it controls, each light gets a collapsible card with its toggle in the header and greyed-out fields when off, and light rotation uses Yaw and Pitch sliders.
+- Reorganize Prefab Thumbnail settings into Display, Framing, and Performance & Cache tabs, with tooltips on every setting and a note on the tabs whose settings re-render cached thumbnails. Cache stats now show as a readable summary next to properly sized Clear Memory and Clear Disk Cache buttons, and Generate All Thumbnails has its own card.
+- Ask for confirmation before clearing the thumbnail disk cache, add Reset to Defaults to the thumbnail settings, and remember the selected settings tab across script recompiles.
+- Give both settings pages consistent margins, card layout and label widths, and grey out settings instead of hiding them when a system is switched off.
+- License the GitHub and Git UPM version under the MIT License. The package now includes `LICENSE.md` and declares `"license": "MIT"` in `package.json`. Asset Store purchases remain under the Unity Asset Store EULA.
 
 ## [1.1.53] - 2026-12-05
 
@@ -22,11 +35,6 @@ All notable changes to this package are documented in this file.
 - Give URP thumbnail cameras the scene color and depth textures, so VFX Graph distortion and soft-particle outputs render correctly.
 - Bump the support index format so prefabs earlier recorded as unsupported are checked again.
 - Add EditMode coverage for VFX detection, VFX Graph asset paths, renderer and badge resolution (including the separate graph-asset badge), pixel scoring, settle and edge checks, the render job's editor-update wait, and the support index format bump.
-- Add a Preview Forge landing page in Project Settings (previously blank) with on/off switches for Inspector previews and Project window thumbnails, links to each settings page, a Log Diagnostics toggle, reset buttons, and documentation links.
-- Reorganize Prefab Preview settings into General, Lighting and Viewport tabs. Each default toolbar state now sits next to the feature it controls, each light gets a collapsible card with its toggle in the header and greyed-out fields when off, and light rotation uses Yaw and Pitch sliders.
-- Reorganize Prefab Thumbnail settings into Display, Framing, and Performance & Cache tabs, with tooltips on every setting and a note on the tabs whose settings re-render cached thumbnails. Cache stats now show as a readable summary next to properly sized Clear Memory and Clear Disk Cache buttons, and Generate All Thumbnails has its own card.
-- Ask for confirmation before clearing the thumbnail disk cache, add Reset to Defaults to the thumbnail settings, and remember the selected settings tab across script recompiles.
-- Give both settings pages consistent margins, card layout and label widths, and grey out settings instead of hiding them when a system is switched off.
 
 ## [1.1.52] - 2026-07-07
 
