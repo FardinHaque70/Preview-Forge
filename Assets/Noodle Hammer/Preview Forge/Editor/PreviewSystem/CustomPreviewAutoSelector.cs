@@ -304,6 +304,81 @@ namespace NoodleHammer.PreviewForge.Editor
             EnsureUpdateHook(shouldSubscribe: true);
         }
 
+        // Unity rebuilds the preview pane by clearing m_SelectedPreview, creating and initializing every preview, then
+        // picking a default (always its own importer or GameObject preview) and building the pane. A host that fills the
+        // empty slot while it is being initialized is used directly, so Unity's preview never paints for a frame before
+        // the late selection swaps it out. Call from ObjectPreview.Initialize only. hasPreviewGUI answers the host's
+        // HasPreviewGUI for the given owner, since the host is not in the owner's preview list yet.
+        internal static void ClaimPreviewDuringRebuild(ObjectPreview host, Func<UnityObject, bool> hasPreviewGUI)
+        {
+            if (host == null || SelectedPreviewField == null || PreviewsField == null || PropertyEditorTrackerField == null)
+                return;
+
+            if (PreviewEditorTransitionGuard.IsUnsafeTransition())
+                return;
+
+            UnityObject target = host.target;
+            string previewTypeName = host.GetType().FullName;
+            if (target == null
+                || !TryResolveAutoSelectRequest(Selection.objects, out AutoSelectRequest request)
+                || !string.Equals(request.PreviewTypeName, previewTypeName, StringComparison.Ordinal))
+                return;
+
+            UnityObject owner = FindPropertyEditorBuildingPreviews(host, target);
+            if (owner == null || !hasPreviewGUI(owner))
+                return;
+
+            try
+            {
+                SelectedPreviewField.SetValue(owner, host);
+            }
+            catch
+            {
+                return;
+            }
+
+            if (PreviewSettings.EnableDiagnostics)
+                LogDiagnostic($"claimed preview during rebuild type={ShortPreviewTypeName(previewTypeName)} key='{request.SelectionKey}'");
+        }
+
+        // The owner is the open property editor with an empty selected preview whose preview list is being filled
+        // (it does not hold this host yet) and whose tracker shows an editor for the host's target.
+        private static UnityObject FindPropertyEditorBuildingPreviews(ObjectPreview host, UnityObject target)
+        {
+            UnityObject[] propertyEditors = GetOpenPropertyEditors();
+            for (int i = 0; i < propertyEditors.Length; i++)
+            {
+                UnityObject propertyEditor = propertyEditors[i];
+                if (propertyEditor == null)
+                    continue;
+
+                try
+                {
+                    if (SelectedPreviewField.GetValue(propertyEditor) != null)
+                        continue;
+
+                    if (PreviewsField.GetValue(propertyEditor) is not IList previews || previews.Contains(host))
+                        continue;
+
+                    UnityEditor.Editor[] editors = (PropertyEditorTrackerField.GetValue(propertyEditor) as ActiveEditorTracker)?.activeEditors;
+                    if (editors == null)
+                        continue;
+
+                    for (int e = 0; e < editors.Length; e++)
+                    {
+                        if (editors[e] != null && editors[e].target == target)
+                            return propertyEditor;
+                    }
+                }
+                catch
+                {
+                    // Stay resilient to Unity internals changing.
+                }
+            }
+
+            return null;
+        }
+
         private static void BeginLateHostActivationWindow(string lateActivationKey)
         {
             _lateHostActivationAttemptedKey = lateActivationKey;

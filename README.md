@@ -11,11 +11,11 @@
 [![Asset Store](https://img.shields.io/badge/Unity-Asset%20Store-222c37?style=flat-square&logo=unity&logoColor=white)](https://assetstore.unity.com/packages/slug/370342)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](#license)
 
-<img src=".github/readme-media/particle-thumbnail-preview-showcase.gif" alt="Particle prefabs showing real thumbnails in the Project window and a playable preview in the Inspector" width="820" />
+<img src=".github/readme-media/hero-before-after.gif" alt="A Project window of effect prefabs showing Unity's blank default previews, then real Preview Forge thumbnails for every prefab" width="820" />
 
 </div>
 
-Unity shows most effect and UI prefabs as the same blue cube, and its Inspector preview doesn't help much with particles or models. Preview Forge renders real thumbnails for those prefabs in the Project window and replaces the Inspector preview with one you can play, scrub, light and inspect.
+Unity shows most effect and UI prefabs as a blank square or the same blue cube, and its Inspector preview doesn't help much with particles or models. Preview Forge renders real thumbnails for those prefabs in the Project window and replaces the Inspector preview with one you can play, scrub, light and inspect.
 
 ## Installation
 
@@ -63,6 +63,10 @@ Get it from the [Asset Store](https://assetstore.unity.com/packages/slug/370342)
 
 ### Project Window Thumbnails
 
+<p align="center">
+  <img src=".github/readme-media/vfx-ui-badges.gif" alt="Particle, VFX Graph and UI prefab thumbnails rendering in the Project window, each with a type badge" width="760" />
+</p>
+
 - **Particle prefabs:** the scan picks a representative moment of the effect, and framing accounts for effects that move as they emit.
 - **VFX Graph:** prefabs with a `VisualEffect` component and `.vfx` assets themselves.
 - **UI prefabs:** `Canvas`-based and loose `RectTransform` prefabs built with Unity UI `Graphic` components or `TextMeshProUGUI`.
@@ -73,16 +77,16 @@ Get it from the [Asset Store](https://assetstore.unity.com/packages/slug/370342)
 
 <table width="100%">
   <tr>
-    <td align="center" width="45%">
-      <img src=".github/readme-media/better-particle-preview-controls.gif" alt="Particle preview playback and timeline controls in the Inspector" width="100%" />
+    <td align="center" width="50%">
+      <img src=".github/readme-media/particle-inspector.gif" alt="Particle prefabs playing in the Inspector preview with timeline and stats" width="100%" />
     </td>
-    <td align="center" width="55%">
-      <img src=".github/readme-media/general-prefab-preview.gif" alt="Model prefab preview with lighting, orbit and framing controls in the Inspector" width="100%" />
+    <td align="center" width="50%">
+      <img src=".github/readme-media/model-visual-modes.gif" alt="Model prefab on a turntable in the Inspector preview, switching between Lit, Normals, UV Checker, Matcap and Overdraw" width="100%" />
     </td>
   </tr>
   <tr>
-    <td align="center"><sub>Particle playback and scrubbing</sub></td>
-    <td align="center"><sub>Model and prefab preview</sub></td>
+    <td align="center"><sub>Particle playback, timeline and stats</sub></td>
+    <td align="center"><sub>Model turntable and visual modes</sub></td>
   </tr>
 </table>
 

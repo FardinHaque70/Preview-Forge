@@ -48,6 +48,7 @@ namespace NoodleHammer.PreviewForge.Editor
         private int _cachedSelectionCount = -1;
         private ulong _cachedSelectionActiveInstanceId;
         private Object _cachedOwningPropertyEditor;
+        private Object _rebuildOwningPropertyEditor;
         private double _lastSelectionChangedTime = -1d;
         private readonly int _hostId = GetNextHostId();
         private readonly HashSet<string> _seenResolveMessages = new(StringComparer.Ordinal);
@@ -62,6 +63,21 @@ namespace NoodleHammer.PreviewForge.Editor
             _lastSelectionChangedTime = EditorApplication.timeSinceStartup;
             if (PreviewSettings.EnableDiagnostics)
                 LogResolveState($"initialize targets={targets?.Length ?? 0} target={DescribeObject(target)}", force: true);
+            CustomPreviewAutoSelector.ClaimPreviewDuringRebuild(this, HasPreviewGUIForRebuildOwner);
+        }
+
+        // Answers HasPreviewGUI while Unity is still filling the owner's preview list (see ClaimPreviewDuringRebuild).
+        private bool HasPreviewGUIForRebuildOwner(Object owner)
+        {
+            _rebuildOwningPropertyEditor = owner;
+            try
+            {
+                return HasPreviewGUI();
+            }
+            finally
+            {
+                _rebuildOwningPropertyEditor = null;
+            }
         }
 
         public override void Cleanup()
@@ -437,6 +453,12 @@ namespace NoodleHammer.PreviewForge.Editor
             propertyEditor = null;
             if (PropertyEditorType == null || PropertyEditorPreviewsField == null)
                 return false;
+
+            if (_rebuildOwningPropertyEditor != null)
+            {
+                propertyEditor = _rebuildOwningPropertyEditor;
+                return true;
+            }
 
             if (TryGetCachedOwningPropertyEditor(out propertyEditor))
                 return true;

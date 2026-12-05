@@ -47,6 +47,7 @@ namespace NoodleHammer.PreviewForge.Editor
             RegisterEventHandlers();
             MarkTargetSupportCacheDirty();
             PreviewDiagnostics.Log("Host", $"#{_hostId} Initialize targets={targets?.Length ?? 0}");
+            CustomPreviewAutoSelector.ClaimPreviewDuringRebuild(this, _ => HasPreviewGUI());
         }
 
         public override void Cleanup()
