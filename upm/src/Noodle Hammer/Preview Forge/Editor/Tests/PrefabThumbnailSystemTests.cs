@@ -38,14 +38,17 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
         }
 
         [Test]
-        public void RendererRegistry_ChildOnlyParticlePrefab_IsUnsupported()
+        public void RendererRegistry_EffectOnlyChildParticlePrefab_ResolvesParticleRenderer()
         {
-            GameObject root = new GameObject("ParticleRoot");
+            GameObject root = new GameObject("EffectRoot");
             try
             {
-                GameObject child = new GameObject("ParticleChild");
-                child.transform.SetParent(root.transform, false);
-                child.AddComponent<ParticleSystem>();
+                GameObject flash = new GameObject("Flash");
+                flash.transform.SetParent(root.transform, false);
+                flash.AddComponent<ParticleSystem>();
+                GameObject trail = new GameObject("Trail");
+                trail.transform.SetParent(root.transform, false);
+                trail.AddComponent<TrailRenderer>();
 
                 IPrefabThumbnailRenderer renderer = PrefabThumbnailRendererRegistry.FindBestRenderer(
                     root,
@@ -53,13 +56,40 @@ namespace NoodleHammer.PreviewForge.Editor.Tests
                     assetPath: "Assets/Particle.prefab",
                     out PrefabThumbnailSupportInfo supportInfo);
 
-                Assert.That(renderer, Is.Null);
-                Assert.That(supportInfo.Supported, Is.False);
-                Assert.That(supportInfo.AssetKind, Is.EqualTo(PrefabThumbnailAssetKind.Unsupported));
+                Assert.That(renderer, Is.TypeOf<ParticlePrefabThumbnailRenderer>());
+                Assert.That(supportInfo.AssetKind, Is.EqualTo(PrefabThumbnailAssetKind.ParticlePrefab));
             }
             finally
             {
                 Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void ParticleDetection_ChildParticlesWithMeshOrUi_AreNotParticlePrefabs()
+        {
+            GameObject torch = new GameObject("Torch");
+            GameObject panel = new GameObject("Panel");
+            try
+            {
+                torch.AddComponent<MeshFilter>();
+                torch.AddComponent<MeshRenderer>();
+                GameObject fire = new GameObject("Fire");
+                fire.transform.SetParent(torch.transform, false);
+                fire.AddComponent<ParticleSystem>();
+
+                panel.AddComponent<CanvasRenderer>();
+                GameObject sparkle = new GameObject("Sparkle");
+                sparkle.transform.SetParent(panel.transform, false);
+                sparkle.AddComponent<ParticleSystem>();
+
+                Assert.That(PrefabThumbnailDetection.IsParticlePrefab(torch), Is.False, "A mesh with a child effect stays a model.");
+                Assert.That(PrefabThumbnailDetection.IsParticlePrefab(panel), Is.False, "UI with a child effect stays UI.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(torch);
+                Object.DestroyImmediate(panel);
             }
         }
 

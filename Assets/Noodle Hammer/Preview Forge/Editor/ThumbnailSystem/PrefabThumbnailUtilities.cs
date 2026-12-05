@@ -11,6 +11,7 @@ namespace NoodleHammer.PreviewForge.Editor
     internal static class PrefabThumbnailDetection
     {
         private static readonly List<VisualEffect> VisualEffectBuffer = new();
+        private static readonly List<Renderer> RendererBuffer = new();
 
         private const string PrefabExtension = ".prefab";
         private const string VfxGraphExtension = ".vfx";
@@ -31,9 +32,41 @@ namespace NoodleHammer.PreviewForge.Editor
             return !string.IsNullOrEmpty(assetPath) && assetPath.EndsWith(VfxGraphExtension, StringComparison.OrdinalIgnoreCase);
         }
 
+        // A particle prefab either has a ParticleSystem on its root, or is a pure effect container: an empty root
+        // grouping particle children with nothing but effect renderers (particles, trails, lines). Hierarchies with
+        // meshes, sprites or UI (a torch with a fire child, a character with effects) are not particle prefabs.
         public static bool IsParticlePrefab(GameObject root)
         {
-            return root != null && root.GetComponent<ParticleSystem>() != null;
+            if (root == null)
+                return false;
+
+            if (root.GetComponent<ParticleSystem>() != null)
+                return true;
+
+            return IsEffectOnlyHierarchy(root);
+        }
+
+        private static bool IsEffectOnlyHierarchy(GameObject root)
+        {
+            if (root.GetComponentInChildren<ParticleSystem>(true) == null || root.GetComponentInChildren<CanvasRenderer>(true) != null)
+                return false;
+
+            root.GetComponentsInChildren(true, RendererBuffer);
+            try
+            {
+                for (int i = 0; i < RendererBuffer.Count; i++)
+                {
+                    Renderer renderer = RendererBuffer[i];
+                    if (renderer != null && !(renderer is ParticleSystemRenderer || renderer is TrailRenderer || renderer is LineRenderer))
+                        return false;
+                }
+
+                return true;
+            }
+            finally
+            {
+                RendererBuffer.Clear();
+            }
         }
 
         // VisualEffect is a core engine type, so this compiles without the VFX Graph package; without the

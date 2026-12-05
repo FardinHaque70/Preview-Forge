@@ -11,8 +11,9 @@ namespace NoodleHammer.PreviewForge.Editor
     internal static class PrefabThumbnailSupportIndex
     {
         private const string IndexFileName = "support-index.txt";
-        // v2 added VFX Graph prefabs; v1 entries listed them as unsupported, so they are discarded.
-        private const string FormatHeader = "preview-forge-support-index-v2";
+        // Bumped whenever detection starts supporting prefabs that older indexes recorded as unsupported, so those
+        // entries are discarded: v2 added VFX Graph prefabs, v3 effect-only prefabs with particles on child objects.
+        private const string FormatHeader = "preview-forge-support-index-v3";
 
         private struct Entry
         {

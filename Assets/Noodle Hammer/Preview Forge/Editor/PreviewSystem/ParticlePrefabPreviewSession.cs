@@ -946,7 +946,9 @@ namespace NoodleHammer.PreviewForge.Editor
 			_maxPlaybackTime = _hasLoopingSystem
 				? LoopingPreviewDurationCap
 				: Mathf.Max(0.1f, maxDuration);
-			_subParticleSystemCount = Mathf.Max(0, totalSystems - 1);
+			// The root system is the main one; an effect-only prefab has an empty root, so every system is a sub system.
+			bool rootHasSystem = _previewRoot != null && _previewRoot.GetComponent<ParticleSystem>() != null;
+			_subParticleSystemCount = Mathf.Max(0, rootHasSystem ? totalSystems - 1 : totalSystems);
 			if (_playbackTime > _maxPlaybackTime)
 				_playbackTime = 0f;
 		}
