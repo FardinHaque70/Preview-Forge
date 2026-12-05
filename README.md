@@ -64,7 +64,7 @@ Get it from the [Asset Store](https://assetstore.unity.com/packages/slug/370342)
 ### Project Window Thumbnails
 
 <p align="center">
-  <img src=".github/readme-media/vfx-ui-badges.gif" alt="Particle, VFX Graph and UI prefab thumbnails rendering in the Project window, each with a type badge" width="760" />
+  <img src=".github/readme-media/thumbnail-library.webp" alt="Scrolling through a library of 109 effect prefabs as each row of thumbnails renders in, with particle and VFX Graph badges" width="760" />
 </p>
 
 - **Particle prefabs:** the scan picks a representative moment of the effect, and framing accounts for effects that move as they emit.
