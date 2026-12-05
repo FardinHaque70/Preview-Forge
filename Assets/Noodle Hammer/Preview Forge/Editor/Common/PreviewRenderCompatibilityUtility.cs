@@ -33,9 +33,29 @@ namespace NoodleHammer.PreviewForge.Editor
             new[] { typeof(bool) },
             null);
 
+        // Detection reads the URP asset through a SerializedObject, and previews ask for it many times per GUI event,
+        // so the result is cached until the active pipeline asset changes or is edited.
+        private static bool s_hasPipelineCache;
+        private static RenderPipelineAsset s_cachedPipelineAsset;
+        private static int s_cachedPipelineDirtyCount;
+        private static PreviewRenderPipelineKind s_cachedPipelineKind;
+
         internal static PreviewRenderPipelineKind DetectCurrentPipelineKind()
         {
             RenderPipelineAsset current = GraphicsSettings.currentRenderPipeline;
+            int dirtyCount = current != null ? EditorUtility.GetDirtyCount(current) : 0;
+            if (s_hasPipelineCache && ReferenceEquals(current, s_cachedPipelineAsset) && dirtyCount == s_cachedPipelineDirtyCount)
+                return s_cachedPipelineKind;
+
+            s_cachedPipelineKind = DetectPipelineKindUncached(current);
+            s_cachedPipelineAsset = current;
+            s_cachedPipelineDirtyCount = dirtyCount;
+            s_hasPipelineCache = true;
+            return s_cachedPipelineKind;
+        }
+
+        private static PreviewRenderPipelineKind DetectPipelineKindUncached(RenderPipelineAsset current)
+        {
             if (current == null)
             {
                 LogDiagnosticOnce("pipeline:builtin", "Detected Built-in render pipeline.");
@@ -44,13 +64,7 @@ namespace NoodleHammer.PreviewForge.Editor
 
             string pipelineTypeName = current.GetType().FullName ?? current.GetType().Name ?? string.Empty;
             string rendererTypeName = TryGetDefaultRendererTypeName(current);
-            PreviewRenderPipelineKind kind = ClassifyPipelineKind(pipelineTypeName, rendererTypeName);
-
-            LogDiagnosticOnce(
-                $"pipeline:{kind}:{pipelineTypeName}:{rendererTypeName}",
-                $"Detected render pipeline: {kind} ({pipelineTypeName}) renderer={rendererTypeName ?? "n/a"}.");
-
-            return kind;
+            return ClassifyPipelineKind(pipelineTypeName, rendererTypeName);
         }
 
         internal static void RenderPreviewWithCompatibility(PreviewRenderUtility preview)
@@ -316,7 +330,7 @@ namespace NoodleHammer.PreviewForge.Editor
 
             try
             {
-                SerializedObject serializedPipeline = new SerializedObject(pipelineAsset);
+                using SerializedObject serializedPipeline = new SerializedObject(pipelineAsset);
                 SerializedProperty rendererList = serializedPipeline.FindProperty("m_RendererDataList");
                 SerializedProperty defaultRendererIndexProperty = serializedPipeline.FindProperty("m_DefaultRendererIndex");
                 if (rendererList != null && rendererList.isArray && rendererList.arraySize > 0)

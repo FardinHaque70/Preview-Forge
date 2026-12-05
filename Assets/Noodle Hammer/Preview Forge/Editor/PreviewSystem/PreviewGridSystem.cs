@@ -122,9 +122,7 @@ namespace NoodleHammer.PreviewForge.Editor
 				bool drewAny = false;
 				if (request.DrawGridLines)
 				{
-					ApplyMaterialOpacity(opacityMultiplier);
-					request.Preview.DrawMesh(mesh, matrix, s_gridMaterial, 0);
-					RestoreMaterialOpacity();
+					request.Preview.DrawMesh(mesh, matrix, s_gridMaterial, 0, GetOpacityBlock(opacityMultiplier));
 					drewAny = true;
 				}
 
@@ -134,9 +132,7 @@ namespace NoodleHammer.PreviewForge.Editor
 					Mesh axisMarkerMesh = GetOrCreateAxisMarkerMesh(profile, drawAxisText);
 					if (axisMarkerMesh != null)
 					{
-						ApplyMaterialOpacity(opacityMultiplier);
-						request.Preview.DrawMesh(axisMarkerMesh, matrix, s_gridMaterial, 0);
-						RestoreMaterialOpacity();
+						request.Preview.DrawMesh(axisMarkerMesh, matrix, s_gridMaterial, 0, GetOpacityBlock(opacityMultiplier));
 						drewAny = true;
 					}
 				}
@@ -144,28 +140,21 @@ namespace NoodleHammer.PreviewForge.Editor
 				return drewAny;
 			}
 
-			private static Color s_previousMaterialColor;
-			private static bool s_hasPreviousMaterialColor;
+			private static readonly int ColorPropertyId = Shader.PropertyToID("_Color");
+			private static MaterialPropertyBlock s_opacityBlock;
 
-			private static void ApplyMaterialOpacity(float opacityMultiplier)
+			// DrawMesh is queued until the preview camera renders, so the opacity travels with the draw call in a
+			// property block instead of being set on the shared material and restored before the render happens.
+			private static MaterialPropertyBlock GetOpacityBlock(float opacityMultiplier)
 			{
-				if (s_gridMaterial == null || !s_gridMaterial.HasProperty("_Color"))
-					return;
+				if (opacityMultiplier >= 1f || !s_gridMaterial.HasProperty(ColorPropertyId))
+					return null;
 
-				s_previousMaterialColor = s_gridMaterial.GetColor("_Color");
-				s_hasPreviousMaterialColor = true;
-				Color tinted = s_previousMaterialColor;
+				s_opacityBlock ??= new MaterialPropertyBlock();
+				Color tinted = s_gridMaterial.GetColor(ColorPropertyId);
 				tinted.a *= opacityMultiplier;
-				s_gridMaterial.SetColor("_Color", tinted);
-			}
-
-			private static void RestoreMaterialOpacity()
-			{
-				if (!s_hasPreviousMaterialColor || s_gridMaterial == null || !s_gridMaterial.HasProperty("_Color"))
-					return;
-
-				s_gridMaterial.SetColor("_Color", s_previousMaterialColor);
-				s_hasPreviousMaterialColor = false;
+				s_opacityBlock.SetColor(ColorPropertyId, tinted);
+				return s_opacityBlock;
 			}
 
 		internal static void ClearMeshCache()
@@ -197,9 +186,6 @@ namespace NoodleHammer.PreviewForge.Editor
 				Object.DestroyImmediate(s_gridMaterial);
 				s_gridMaterial = null;
 			}
-
-			s_previousMaterialColor = default;
-			s_hasPreviousMaterialColor = false;
 		}
 
 		private static PreviewGridProfile ClampProfile(PreviewGridProfile profile)

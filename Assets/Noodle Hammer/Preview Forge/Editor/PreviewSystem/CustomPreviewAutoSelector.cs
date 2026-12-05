@@ -175,7 +175,8 @@ namespace NoodleHammer.PreviewForge.Editor
                 && _applyAttemptsForSelection > 0
                 && string.Equals(selectionKey, _appliedSelectionKey, StringComparison.Ordinal))
             {
-                LogDiagnostic($"Preview Forge ignored duplicate prefab preview auto-select for: {selectionKey}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"Preview Forge ignored duplicate prefab preview auto-select for: {selectionKey}");
                 _autoSelectPending = false;
                 _framesRemaining = 0;
                 EnsureUpdateHook(shouldSubscribe:
@@ -188,7 +189,8 @@ namespace NoodleHammer.PreviewForge.Editor
                 && string.Equals(selectionKey, _appliedSelectionKey, StringComparison.Ordinal)
                 && HasSelectedPreviewInOpenPropertyEditors(request.PreviewTypeName))
             {
-                LogDiagnostic($"Skip duplicate auto-select for same target: {selectionKey}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"Skip duplicate auto-select for same target: {selectionKey}");
                 ResetPendingAutoSelectState();
                 return;
             }
@@ -218,27 +220,31 @@ namespace NoodleHammer.PreviewForge.Editor
         {
             if (PreviewEditorTransitionGuard.IsUnsafeTransition())
             {
-                LogDiagnostic($"host-available reset unsafe-transition type={ShortPreviewTypeName(previewTypeName)} key='{selectionKey}'");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"host-available reset unsafe-transition type={ShortPreviewTypeName(previewTypeName)} key='{selectionKey}'");
                 ResetPendingAutoSelectState();
                 return;
             }
 
             if (string.IsNullOrEmpty(previewTypeName) || string.IsNullOrEmpty(selectionKey))
             {
-                LogDiagnostic($"host-available ignored invalid type={ShortPreviewTypeName(previewTypeName)} key='{selectionKey}'");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"host-available ignored invalid type={ShortPreviewTypeName(previewTypeName)} key='{selectionKey}'");
                 return;
             }
 
             if (!TryResolveAutoSelectRequest(Selection.objects, out AutoSelectRequest request))
             {
-                LogDiagnostic($"host-available ignored unresolved-selection type={ShortPreviewTypeName(previewTypeName)} key='{selectionKey}' selectionCount={Selection.objects?.Length ?? 0}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"host-available ignored unresolved-selection type={ShortPreviewTypeName(previewTypeName)} key='{selectionKey}' selectionCount={Selection.objects?.Length ?? 0}");
                 return;
             }
 
             if (!string.Equals(request.PreviewTypeName, previewTypeName, StringComparison.Ordinal)
                 || !string.Equals(request.SelectionKey, selectionKey, StringComparison.Ordinal))
             {
-                LogDiagnostic($"host-available ignored selection-mismatch requestedType={ShortPreviewTypeName(previewTypeName)} requestedKey='{selectionKey}' resolvedType={ShortPreviewTypeName(request.PreviewTypeName)} resolvedKey='{request.SelectionKey}'");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"host-available ignored selection-mismatch requestedType={ShortPreviewTypeName(previewTypeName)} requestedKey='{selectionKey}' resolvedType={ShortPreviewTypeName(request.PreviewTypeName)} resolvedKey='{request.SelectionKey}'");
                 return;
             }
 
@@ -250,7 +256,8 @@ namespace NoodleHammer.PreviewForge.Editor
             if (isHandledLateActivation
                 && !ShouldRetryHandledLateHostActivation(previewTypeName, selectionKey, out handledProbe))
             {
-                LogDiagnostic($"host-available ignored already-handled type={ShortPreviewTypeName(previewTypeName)} key='{selectionKey}' verify={_postApplyVerificationFramesRemaining} pending={_autoSelectPending} attempts={_applyAttemptsForSelection} lateAttempts={_lateHostActivationAttemptsForSelection} {DescribeProbe(handledProbe)}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"host-available ignored already-handled type={ShortPreviewTypeName(previewTypeName)} key='{selectionKey}' verify={_postApplyVerificationFramesRemaining} pending={_autoSelectPending} attempts={_applyAttemptsForSelection} lateAttempts={_lateHostActivationAttemptsForSelection} {DescribeProbe(handledProbe)}");
                 return;
             }
 
@@ -260,14 +267,16 @@ namespace NoodleHammer.PreviewForge.Editor
             PreviewPropertyEditorCache.Invalidate();
             UnityObject[] propertyEditors = GetOpenPropertyEditors();
             PreviewSelectionProbe selectionProbe = GetPreviewSelectionProbeInOpenPropertyEditors(previewTypeName, propertyEditors);
-            LogDiagnostic($"host-available probe type={ShortPreviewTypeName(previewTypeName)} key='{selectionKey}' editors={propertyEditors.Length} {DescribeProbe(selectionProbe)}");
+            if (PreviewSettings.EnableDiagnostics)
+                LogDiagnostic($"host-available probe type={ShortPreviewTypeName(previewTypeName)} key='{selectionKey}' editors={propertyEditors.Length} {DescribeProbe(selectionProbe)}");
             if (selectionProbe.State == PreviewSelectionState.Selected)
             {
                 BeginLateHostActivationWindow(lateActivationKey);
                 _autoSelectPending = false;
                 _framesRemaining = 0;
                 _postApplyVerificationFramesRemaining = Math.Max(_postApplyVerificationFramesRemaining, PostApplyVerificationFrames);
-                LogDiagnostic($"Preview Forge is watching late preview host activation for: {selectionKey} type={previewTypeName}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"Preview Forge is watching late preview host activation for: {selectionKey} type={previewTypeName}");
                 EnsureUpdateHook(shouldSubscribe: true);
                 return;
             }
@@ -276,7 +285,8 @@ namespace NoodleHammer.PreviewForge.Editor
                 && selectionProbe.ReplacementKind == PreviewReplacementKind.CustomProvider)
             {
                 _lateHostActivationAttemptedKey = lateActivationKey;
-                LogDiagnostic($"Preview Forge yielded late preview selection because another preview provider is active: {selectionKey} selected={selectionProbe.SelectedPreviewTypeName}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"Preview Forge yielded late preview selection because another preview provider is active: {selectionKey} selected={selectionProbe.SelectedPreviewTypeName}");
                 return;
             }
 
@@ -289,7 +299,8 @@ namespace NoodleHammer.PreviewForge.Editor
 
             _autoSelectPending = true;
             _framesRemaining = Math.Max(_framesRemaining, MaxRetryFrames);
-            LogDiagnostic($"Preview Forge scheduled late preview selection for: {selectionKey} type={previewTypeName}");
+            if (PreviewSettings.EnableDiagnostics)
+                LogDiagnostic($"Preview Forge scheduled late preview selection for: {selectionKey} type={previewTypeName}");
             EnsureUpdateHook(shouldSubscribe: true);
         }
 
@@ -331,7 +342,8 @@ namespace NoodleHammer.PreviewForge.Editor
             if (selectionProbe.State == PreviewSelectionState.NotSelected
                 && selectionProbe.ReplacementKind == PreviewReplacementKind.CustomProvider)
             {
-                LogDiagnostic($"Preview Forge yielded delayed late preview retry because another preview provider is active: {selectionKey} selected={selectionProbe.SelectedPreviewTypeName}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"Preview Forge yielded delayed late preview retry because another preview provider is active: {selectionKey} selected={selectionProbe.SelectedPreviewTypeName}");
             }
 
             return false;
@@ -361,8 +373,9 @@ namespace NoodleHammer.PreviewForge.Editor
             PreviewSelectionState previewSelectionState = previewSelectionProbe.State;
             if (_autoSelectPending || _postApplyVerificationFramesRemaining > 0 || PreviewSettings.EnableDiagnostics)
             {
-                LogDiagnostic(
-                    $"update type={ShortPreviewTypeName(request.PreviewTypeName)} key='{request.SelectionKey}' editors={propertyEditors.Length} {DescribeProbe(previewSelectionProbe)} pending={_autoSelectPending} frames={_framesRemaining} verify={_postApplyVerificationFramesRemaining} attempts={_applyAttemptsForSelection} recovery={_recoveryAttemptedForSelection} late='{_lateHostActivationAttemptedKey}' modelRearm={_modelImporterRearmFramesRemaining}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic(
+                        $"update type={ShortPreviewTypeName(request.PreviewTypeName)} key='{request.SelectionKey}' editors={propertyEditors.Length} {DescribeProbe(previewSelectionProbe)} pending={_autoSelectPending} frames={_framesRemaining} verify={_postApplyVerificationFramesRemaining} attempts={_applyAttemptsForSelection} recovery={_recoveryAttemptedForSelection} late='{_lateHostActivationAttemptedKey}' modelRearm={_modelImporterRearmFramesRemaining}");
             }
 
             if (_postApplyVerificationFramesRemaining > 0
@@ -374,7 +387,8 @@ namespace NoodleHammer.PreviewForge.Editor
                     if (previewSelectionProbe.CanRecoverUnityBuiltInReplacement && !_recoveryAttemptedForSelection)
                     {
                         _recoveryAttemptedForSelection = true;
-                        LogDiagnostic($"Preview Forge recovered the prefab preview after Unity selected its built-in/default preview: {request.SelectionKey}");
+                        if (PreviewSettings.EnableDiagnostics)
+                            LogDiagnostic($"Preview Forge recovered the prefab preview after Unity selected its built-in/default preview: {request.SelectionKey}");
                         _autoSelectPending = true;
                         _framesRemaining = Math.Max(_framesRemaining, 1);
                     }
@@ -383,7 +397,8 @@ namespace NoodleHammer.PreviewForge.Editor
                         string selectedPreviewType = string.IsNullOrEmpty(previewSelectionProbe.SelectedPreviewTypeName)
                             ? "unknown preview"
                             : previewSelectionProbe.SelectedPreviewTypeName;
-                        LogDiagnostic($"Preview Forge yielded because another preview provider replaced the prefab preview: {request.SelectionKey} selected={selectedPreviewType}");
+                        if (PreviewSettings.EnableDiagnostics)
+                            LogDiagnostic($"Preview Forge yielded because another preview provider replaced the prefab preview: {request.SelectionKey} selected={selectedPreviewType}");
                         _postApplyVerificationFramesRemaining = 0;
                         _autoSelectPending = false;
                         _framesRemaining = 0;
@@ -606,7 +621,8 @@ namespace NoodleHammer.PreviewForge.Editor
                 }
             }
 
-            LogDiagnostic($"select-attempt type={ShortPreviewTypeName(previewTypeName)} editors={propertyEditors.Length} compatible={compatibleEditors} inspected={inspectedEditors} foundPreview={foundPreviewCount} applied={applied}");
+            if (PreviewSettings.EnableDiagnostics)
+                LogDiagnostic($"select-attempt type={ShortPreviewTypeName(previewTypeName)} editors={propertyEditors.Length} compatible={compatibleEditors} inspected={inspectedEditors} foundPreview={foundPreviewCount} applied={applied}");
             return applied;
         }
 
@@ -641,7 +657,8 @@ namespace NoodleHammer.PreviewForge.Editor
             }
             catch (Exception exception)
             {
-                LogDiagnostic($"reset-preview-container failed: {exception.GetBaseException().Message}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogDiagnostic($"reset-preview-container failed: {exception.GetBaseException().Message}");
                 return false;
             }
         }

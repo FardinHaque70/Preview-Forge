@@ -2,6 +2,19 @@
 
 All notable changes to this package are documented in this file.
 
+## [1.1.54] - 2026-12-05
+
+- Cache the Preview Forge settings assets in memory instead of loading them from the AssetDatabase on every read. Project-window drawing and preview repaints read settings many times per frame. The cache refreshes when a settings asset is imported, moved or deleted.
+- Cache render pipeline detection until the active pipeline asset changes or is edited, instead of creating a `SerializedObject` on every check. URP 2D detection now uses the same cached result.
+- Model previews now redraw turntable spin, camera smoothing and animation playback at the Preview FPS setting instead of on every editor update. Animated previews stay registered for updates instead of unregistering and re-registering every tick. Turntable and animation speed stay in real time at low FPS settings.
+- Switching a model preview back from 2D to 3D now uses the Turntable default from Prefab Preview settings instead of always turning the turntable on.
+- The thumbnail memory cache no longer evicts thumbnails that are on screen. A Project window showing more thumbnails than the memory cache limit used to evict and reload them on every repaint.
+- Changing a thumbnail setting that does not affect how thumbnails look (for example memory cache size or render budget) no longer clears rendered thumbnails or prefab support results. Settings that change thumbnail appearance still re-render.
+- A thumbnail that failed to render now shows Unity's default icon instead of a loading spinner that never finishes.
+- Grid opacity in previews is now applied per draw call with a material property block instead of changing the shared grid material.
+- Skip diagnostic message building and hierarchy scans in the model preview, model importer preview and preview auto-selector unless Log Diagnostics is on. Remove the unused particle trace logger.
+- Particle preview Movement Speed and Shape Size fields now apply when you press Enter or leave the field, instead of restarting the motion on every keystroke.
+
 ## [1.1.53] - 2026-12-05
 
 - Add VFX Graph thumbnails. Prefabs whose `VisualEffect` components have a graph asset, and `.vfx` VFX Graph assets themselves, now get Project-window thumbnails. Prefabs show the Visual Effect component badge and graph assets show the VFX Graph asset badge, so the two are easy to tell apart. Graph assets play with their default property values, draw slightly smaller in grid view so Unity's expand arrow stays visible, and keep their thumbnail off the sub-assets shown when expanded (Unity 2022.1 and newer). The custom Inspector preview stays limited to Particle System prefabs.

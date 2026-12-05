@@ -60,7 +60,8 @@ namespace NoodleHammer.PreviewForge.Editor
             RegisterEventHandlers();
             MarkTargetSupportCacheDirty();
             _lastSelectionChangedTime = EditorApplication.timeSinceStartup;
-            LogResolveState($"initialize targets={targets?.Length ?? 0} target={DescribeObject(target)}", force: true);
+            if (PreviewSettings.EnableDiagnostics)
+                LogResolveState($"initialize targets={targets?.Length ?? 0} target={DescribeObject(target)}", force: true);
         }
 
         public override void Cleanup()
@@ -98,23 +99,26 @@ namespace NoodleHammer.PreviewForge.Editor
             if (hasMultiSelection || hasMultiTargets)
             {
                 CleanupPreview(clearSessionCache: false);
-                LogResolveState($"multi-selection selection={Selection.count} targets={m_Targets?.Length ?? 0}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogResolveState($"multi-selection selection={Selection.count} targets={m_Targets?.Length ?? 0}");
                 return false;
             }
 
             if (IsDirectPreviewTargetExplicitlyUnsupported())
             {
                 CleanupPreview(clearSessionCache: false);
-                LogResolveState(
-                    $"direct-target-unsupported target={DescribeObject(target)} m_Targets={DescribeTargetArray(m_Targets)}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogResolveState(
+                        $"direct-target-unsupported target={DescribeObject(target)} m_Targets={DescribeTargetArray(m_Targets)}");
                 return false;
             }
 
             if (!TryResolveActiveModelContext(out GameObject modelRoot, out string modelAssetPath, out AnimationClip animationClip))
             {
                 CleanupPreview(clearSessionCache: false);
-                LogResolveState(
-                    $"resolve-failed target={DescribeObject(target)} m_Targets={DescribeTargetArray(m_Targets)} selection={DescribeTargetArray(Selection.objects)}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogResolveState(
+                        $"resolve-failed target={DescribeObject(target)} m_Targets={DescribeTargetArray(m_Targets)} selection={DescribeTargetArray(Selection.objects)}");
                 return false;
             }
 
@@ -123,15 +127,17 @@ namespace NoodleHammer.PreviewForge.Editor
             {
                 CleanupPreview(clearSessionCache: false);
                 string reason = modelTabResolved ? "non-model-tab-default" : "model-tab-unresolved-default";
-                LogResolveState($"{reason} asset='{modelAssetPath}'");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogResolveState($"{reason} asset='{modelAssetPath}'");
                 return false;
             }
 
             if (!IsModelContextConfirmed(modelRoot, modelAssetPath, animationClip))
             {
                 CleanupPreview(clearSessionCache: false);
-                LogResolveState(
-                    $"context-unconfirmed asset='{modelAssetPath}' root={(modelRoot != null ? modelRoot.name : "<null>")} clip={(animationClip != null ? animationClip.name : "<none>")}");
+                if (PreviewSettings.EnableDiagnostics)
+                    LogResolveState(
+                        $"context-unconfirmed asset='{modelAssetPath}' root={(modelRoot != null ? modelRoot.name : "<null>")} clip={(animationClip != null ? animationClip.name : "<none>")}");
                 return false;
             }
 
@@ -139,17 +145,19 @@ namespace NoodleHammer.PreviewForge.Editor
             if (_previewImplementation == null || !_previewImplementation.EnsureReady(modelRoot, animationClip))
             {
                 CleanupPreview(clearSessionCache: false);
-                LogResolveState(
-                    $"implementation-not-ready asset='{modelAssetPath}' root={(modelRoot != null ? modelRoot.name : "<null>")} clip={(animationClip != null ? animationClip.name : "<none>")}",
-                    force: true);
+                if (PreviewSettings.EnableDiagnostics)
+                    LogResolveState(
+                        $"implementation-not-ready asset='{modelAssetPath}' root={(modelRoot != null ? modelRoot.name : "<null>")} clip={(animationClip != null ? animationClip.name : "<none>")}",
+                        force: true);
                 return false;
             }
 
             _activeModelRoot = modelRoot;
             _activeAnimationClip = animationClip;
             _activeModelAssetPath = modelAssetPath;
-            LogResolveState(
-                $"active asset='{modelAssetPath}' root={modelRoot.name} clip={(animationClip != null ? animationClip.name : "<none>")} modelTab=true");
+            if (PreviewSettings.EnableDiagnostics)
+                LogResolveState(
+                    $"active asset='{modelAssetPath}' root={modelRoot.name} clip={(animationClip != null ? animationClip.name : "<none>")} modelTab=true");
             CustomPreviewAutoSelector.NotifyModelImporterPreviewCandidate(modelAssetPath);
             return true;
         }
@@ -335,13 +343,15 @@ namespace NoodleHammer.PreviewForge.Editor
             modelRoot = AssetDatabase.LoadAssetAtPath<GameObject>(_activeModelAssetPath);
             if (modelRoot == null)
             {
-                LogResolveState($"transient-fallback-load-failed asset='{_activeModelAssetPath}'", force: true);
+                if (PreviewSettings.EnableDiagnostics)
+                    LogResolveState($"transient-fallback-load-failed asset='{_activeModelAssetPath}'", force: true);
                 return false;
             }
 
             modelAssetPath = _activeModelAssetPath;
-            LogResolveState(
-                $"transient-fallback asset='{modelAssetPath}' clip={(animationClip != null ? animationClip.name : "<none>")}");
+            if (PreviewSettings.EnableDiagnostics)
+                LogResolveState(
+                    $"transient-fallback asset='{modelAssetPath}' clip={(animationClip != null ? animationClip.name : "<none>")}");
             return true;
         }
 

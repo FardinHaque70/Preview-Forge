@@ -25,7 +25,40 @@ namespace NoodleHammer.PreviewForge.Editor
 		private static readonly Dictionary<ulong, PendingSettingsAsset> PendingAssetsByInstanceId = new Dictionary<ulong, PendingSettingsAsset>();
 		private static bool s_persistScheduled;
 
+		// Settings are read on every preview frame and Project-window item, so the resolved asset is cached per type.
+		// The cache is dropped when a settings path is imported, moved or deleted, or when the asset is destroyed.
+		private static readonly HashSet<string> CachedAssetPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		private static int s_cacheGeneration;
+
+		private static class CachedAsset<T> where T : ScriptableObject
+		{
+			internal static T Asset;
+			internal static string AssetPath;
+			internal static int Generation = -1;
+		}
+
 		internal static T LoadOrCreate<T>(string assetPath, Action<T> initialize) where T : ScriptableObject
+		{
+			T cached = CachedAsset<T>.Asset;
+			if (cached != null && CachedAsset<T>.Generation == s_cacheGeneration && ReferenceEquals(CachedAsset<T>.AssetPath, assetPath))
+				return cached;
+
+			T asset = LoadOrCreateUncached(assetPath, initialize);
+			CachedAsset<T>.Asset = asset;
+			CachedAsset<T>.AssetPath = assetPath;
+			CachedAsset<T>.Generation = s_cacheGeneration;
+			CachedAssetPaths.Add(assetPath);
+			return asset;
+		}
+
+		// Called by the asset postprocessor for every changed path.
+		internal static void NotifyAssetPathChanged(string assetPath)
+		{
+			if (!string.IsNullOrEmpty(assetPath) && CachedAssetPaths.Contains(assetPath))
+				s_cacheGeneration++;
+		}
+
+		private static T LoadOrCreateUncached<T>(string assetPath, Action<T> initialize) where T : ScriptableObject
 		{
 			T asset = AssetDatabase.LoadAssetAtPath<T>(assetPath);
 			if (asset != null)
@@ -255,6 +288,7 @@ namespace NoodleHammer.PreviewForge.Editor
 				EditorUtility.SetDirty(pendingAsset.Asset);
 				AssetDatabase.SaveAssets();
 				RemovePendingAsset(pendingAsset);
+				s_cacheGeneration++;
 				return true;
 			}
 			catch (Exception exception)
@@ -350,6 +384,7 @@ namespace NoodleHammer.PreviewForge.Editor
 
 			PendingAssetsByKey.Clear();
 			PendingAssetsByInstanceId.Clear();
+			s_cacheGeneration++;
 		}
 	}
 }

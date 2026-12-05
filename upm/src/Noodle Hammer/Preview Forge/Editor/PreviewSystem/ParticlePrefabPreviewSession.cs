@@ -65,7 +65,6 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		#region Runtime State
 
-		private static int s_nextTraceId;
 		private static int s_selectionGeneration;
 
 		private readonly List<ParticleSystem> _particleSystems = new();
@@ -122,7 +121,6 @@ namespace NoodleHammer.PreviewForge.Editor
 			private float _playbackTime;
 			private static readonly Dictionary<string, SessionStateSnapshot> SessionStateByAssetPath = new();
 			private static string s_lastSetupAssetPath;
-			private readonly int _traceId = GetNextTraceId();
 			private int _selectionGeneration;
 		private static readonly PreviewCameraInteractionConfig CameraInteractionConfig = new(
 			PitchMin,
@@ -164,7 +162,6 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		#region Read-Only Surface
 
-		internal int TraceId => _traceId;
 		internal bool IsReady => _preview != null && _previewRoot != null;
 		internal bool IsPlaying => _playing;
 		internal bool NeedsMotion => _needsMotion;
@@ -213,9 +210,6 @@ namespace NoodleHammer.PreviewForge.Editor
 				return;
 			}
 
-			PreviewParticleTrace.Log(
-				"ParticleSession",
-				$"session=#{_traceId} Setup rebuild asset='{assetPath}' wasReady={IsReady} previous='{_prefabAssetPath}' transientSameSelection={isTransientRebuildOfSameSelection} switching={isSwitchingToDifferentPrefab}");
 			Cleanup(cacheState: !isSwitchingToDifferentPrefab);
 
 			_preview = new PreviewRenderUtility(true);
@@ -299,9 +293,6 @@ namespace NoodleHammer.PreviewForge.Editor
 					_playing = PreviewSettings.Autoplay;
 					_lightsEnabled = false;
 				}
-				PreviewParticleTrace.Log(
-					"ParticleSession",
-					$"session=#{_traceId} Setup ready asset='{assetPath}' restore={shouldRestoreState} restored={shouldRestoreState && SessionStateByAssetPath.ContainsKey(assetPath)} playing={_playing} maxTime={_maxPlaybackTime:F3} systems={_particleSystems.Count}");
 
 				_lightsEnabled = LightingSupported && _lightsEnabled;
 
@@ -313,9 +304,6 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		internal void Cleanup(bool cacheState = true)
 		{
-			PreviewParticleTrace.Log(
-				"ParticleSession",
-				$"session=#{_traceId} Cleanup cacheState={cacheState} ready={IsReady} asset='{_prefabAssetPath}' intensity={_intensityProfileStatus} readySamples={_intensityProfileReadySampleCount}");
 			if (cacheState)
 				CacheCurrentSessionState();
 
@@ -370,7 +358,6 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		internal static void ClearSessionStateCache()
 		{
-			PreviewParticleTrace.Log("ParticleSession", "clear-session-state-cache");
 			s_selectionGeneration++;
 			SessionStateByAssetPath.Clear();
 			s_lastSetupAssetPath = null;
@@ -447,7 +434,6 @@ namespace NoodleHammer.PreviewForge.Editor
 					? IntensityProfileStatus.Ready
 					: IntensityProfileStatus.Building;
 			_peakVisibleParticleCount = restored.PeakVisibleParticleCount;
-			PreviewParticleTrace.LogIntensityMap($"event=restore session=#{_traceId} asset='{_prefabAssetPath}' status={_intensityProfileStatus} samples={_intensityProfileReadySampleCount} peak={_peakVisibleParticleCount}");
 		}
 
 		private static float[] CloneIntensityProfileForCache(float[] source)
@@ -966,9 +952,6 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		private void ScheduleIntensityProfileBuild()
 		{
-			PreviewParticleTrace.Log(
-				"ParticleSession",
-				$"session=#{_traceId} intensity-schedule asset='{_prefabAssetPath}' systems={_particleSystems.Count} maxTime={_maxPlaybackTime:F3} previousStatus={_intensityProfileStatus}");
 			CancelIntensityProfileBuild();
 			_peakVisibleParticleCount = 0;
 			_intensityProfileReadySampleCount = 0;
@@ -1042,7 +1025,6 @@ namespace NoodleHammer.PreviewForge.Editor
 			if (_intensityProfileNextSampleIndex >= IntensityProfileSampleCount)
 			{
 				_intensityProfileStatus = IntensityProfileStatus.Ready;
-				PreviewParticleTrace.LogIntensityMap($"event=complete session=#{_traceId} asset='{_prefabAssetPath}' samples={_intensityProfileReadySampleCount} peak={_peakVisibleParticleCount}");
 				CancelAnalysisObjects();
 			}
 
@@ -1058,10 +1040,6 @@ namespace NoodleHammer.PreviewForge.Editor
 				return false;
 
 			float resumeTime = resumeExistingSamples ? Mathf.Max(0f, _intensityProfileSimulationTime) : 0f;
-			PreviewParticleTrace.LogIntensityMap(
-				resumeExistingSamples
-					? $"event=resume session=#{_traceId} asset='{_prefabAssetPath}' samples={_intensityProfileReadySampleCount} resumeTime={resumeTime:F3}"
-					: $"event=begin session=#{_traceId} asset='{_prefabAssetPath}'");
 			_analysisRoot = UnityEngine.Object.Instantiate(sourcePrefab);
 			_analysisRoot.name = "ParticlePreviewAnalysisRoot";
 			_analysisRoot.hideFlags = HideFlags.HideAndDontSave;
@@ -1135,26 +1113,12 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		private void CancelIntensityProfileBuild()
 		{
-			if (_intensityProfileStatus == IntensityProfileStatus.Building
-			    || (_intensityProfileStatus != IntensityProfileStatus.Ready
-			        && (_intensityProfileReadySampleCount > 0 || _analysisRoot != null)))
-			{
-				PreviewParticleTrace.LogIntensityMap(
-					$"event=cancel session=#{_traceId} asset='{_prefabAssetPath}' status={_intensityProfileStatus} readySamples={_intensityProfileReadySampleCount} hasAnalysisRoot={_analysisRoot != null}");
-			}
-
 			CancelAnalysisObjects();
 			_intensityProfileStatus = IntensityProfileStatus.NotStarted;
 			_intensityProfileReadySampleCount = 0;
 			_intensityProfileNextSampleIndex = 0;
 			_intensityProfileSimulationTime = 0f;
 			_intensityProfileMaxAliveCount = 0f;
-		}
-
-		private static int GetNextTraceId()
-		{
-			s_nextTraceId++;
-			return s_nextTraceId;
 		}
 
 		private void CancelAnalysisObjects()

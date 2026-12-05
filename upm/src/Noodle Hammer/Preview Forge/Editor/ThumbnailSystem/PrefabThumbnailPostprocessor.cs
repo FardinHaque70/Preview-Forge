@@ -1,5 +1,5 @@
 using UnityEditor;
-// Listens for prefab import changes and invalidates shared prefab-thumbnail cache entries.
+// Listens for asset changes: invalidates thumbnail cache entries and cached settings assets.
 
 namespace NoodleHammer.PreviewForge.Editor
 {
@@ -11,6 +11,12 @@ namespace NoodleHammer.PreviewForge.Editor
             string[] movedAssets,
             string[] movedFromAssetPaths)
         {
+            // Settings caches first, so handlers below read the re-imported settings asset.
+            NotifySettingsPaths(importedAssets);
+            NotifySettingsPaths(deletedAssets);
+            NotifySettingsPaths(movedAssets);
+            NotifySettingsPaths(movedFromAssetPaths);
+
             bool changed = false;
             changed |= Invalidate(importedAssets, deletePersistentFiles: false);
             changed |= Invalidate(movedAssets, deletePersistentFiles: false);
@@ -29,6 +35,15 @@ namespace NoodleHammer.PreviewForge.Editor
 
             if (changed)
                 EditorApplication.RepaintProjectWindow();
+        }
+
+        private static void NotifySettingsPaths(string[] paths)
+        {
+            if (paths == null)
+                return;
+
+            for (int i = 0; i < paths.Length; i++)
+                ProjectSettingsAssetUtility.NotifyAssetPathChanged(paths[i]);
         }
 
         private static bool Invalidate(string[] paths, bool deletePersistentFiles)

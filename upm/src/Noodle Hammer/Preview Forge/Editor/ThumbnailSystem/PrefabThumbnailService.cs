@@ -57,9 +57,12 @@ namespace NoodleHammer.PreviewForge.Editor
 				private const int PersistentLoadMaxPerUpdate = 16;
 				private const double PersistentLoadBudgetMs = 2.0;
 				private const int StaleRequestFrameAge = 90;
+				// Entries drawn this recently count as visible and are never evicted by the memory cache limit.
+				private const double VisibleRetentionSeconds = 1.0;
 				private static bool ProjectWindowHookRegistered;
 				private static bool EditorUpdateHookRegistered;
 				private static bool s_initialized;
+				private static string s_lastSettingsToken;
 				private static bool s_readOnlyDuringPlayMode;
 				private static PrefabThumbnailRenderJob s_activeRenderJob;
 				private static PrefabThumbnailRequest s_activeRenderRequest;
@@ -471,6 +474,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			MarkRequestSeen(request);
 				if (TryGetValidRecord(request, dependencyToken, out PrefabThumbnailRecord record, allowDeferredPersistentLoad: true))
 				{
+					record.LastDrawnTime = EditorApplication.timeSinceStartup;
 					DrawRecord(contentRect, record.Texture);
 					DrawBadge(contentRect, record.AssetKind, assetPath, surface);
 					return;
@@ -483,14 +487,17 @@ namespace NoodleHammer.PreviewForge.Editor
 				if (IsThumbnailWorkSuspended())
 					return;
 
+			// A failed render keeps Unity's own icon instead of an endless spinner.
+			if (IsKnownFailed(request, dependencyToken))
+				return;
+
 			DrawLoadingPlaceholder(contentRect);
 
 			// Let the pending disk load finish before queuing a render; a miss repaints and comes back here.
 			if (PendingPersistentLoadSet.Contains(request))
 				return;
 
-			if (!IsKnownFailed(request, dependencyToken))
-				Enqueue(request, prioritize: true);
+			Enqueue(request, prioritize: true);
 		}
 
 			private static void OnEditorUpdate()
@@ -1334,10 +1341,18 @@ namespace NoodleHammer.PreviewForge.Editor
 		private static void EnforceCacheLimit()
 		{
 			int max = PrefabThumbnailSettings.MemoryCacheMaxEntries;
+			double now = EditorApplication.timeSinceStartup;
 			while (CacheLru.Count > max)
 			{
 				LinkedListNode<PrefabThumbnailRequest> tail = CacheLru.Last;
 				if (tail == null)
+					break;
+
+				// The tail is the least recently drawn entry. If even it is still on screen, the window shows
+				// more thumbnails than the limit: keep them rather than evicting and re-rendering every repaint.
+				if (Cache.TryGetValue(tail.Value, out PrefabThumbnailRecord tailRecord)
+				    && tailRecord != null
+				    && now - tailRecord.LastDrawnTime < VisibleRetentionSeconds)
 					break;
 
 				RemoveCacheEntry(tail.Value);
@@ -1463,7 +1478,21 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		private static void HandleSettingsChanged()
 		{
-			ClearMemoryCache();
+			// Only settings that change how a thumbnail looks invalidate rendered textures. Support detection
+			// never depends on settings, so the support caches survive every settings change.
+			string settingsToken = PrefabThumbnailSettings.GetPersistentSettingsToken();
+			if (!string.Equals(settingsToken, s_lastSettingsToken, StringComparison.Ordinal))
+			{
+				s_lastSettingsToken = settingsToken;
+				ClearInMemoryThumbnailCache();
+				ClearTransientWorkState();
+				EditorApplication.RepaintProjectWindow();
+			}
+			else
+			{
+				EnforceCacheLimit();
+			}
+
 			RefreshRuntimeHooks();
 		}
 

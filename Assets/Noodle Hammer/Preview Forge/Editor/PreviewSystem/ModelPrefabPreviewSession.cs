@@ -27,6 +27,8 @@ namespace NoodleHammer.PreviewForge.Editor
 		private const float PitchMin = -85f;
 		private const float PitchMax = 85f;
 		private const float MaxDeltaTime = 0.05f;
+		// Turntable and animation advance in real time even at the lowest Preview FPS (15 fps = 0.067 s per tick).
+		private const float PlaybackMaxDeltaTime = 0.1f;
 		private const float OrbitEpsilon = 0.01f;
 		private const float DistanceEpsilon = 0.001f;
 		private const float PivotEpsilon = 0.0001f;
@@ -564,7 +566,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			else if (wasEffective2D)
 			{
 				FrameCameraToContent(reason: "mode-switch-3d");
-				_turntableEnabled = true;
+				_turntableEnabled = PreviewSettings.ModelDefaultTurntableEnabled;
 			}
 
 			_lastGridDiagnosticsKey = null;
@@ -697,7 +699,7 @@ namespace NoodleHammer.PreviewForge.Editor
 			double now = EditorApplication.timeSinceStartup;
 			if (_turntableEnabled && _lastInteractionUpdateTime >= 0d)
 			{
-				float turntableDt = Mathf.Clamp((float) (now - _lastInteractionUpdateTime), 0f, MaxDeltaTime);
+				float turntableDt = Mathf.Clamp((float) (now - _lastInteractionUpdateTime), 0f, PlaybackMaxDeltaTime);
 				if (turntableDt > 0f)
 					_targetOrbit.x += TurntableDegreesPerSecond * turntableDt;
 			}
@@ -806,7 +808,7 @@ namespace NoodleHammer.PreviewForge.Editor
 				return true;
 			}
 
-			float delta = Mathf.Clamp((float) (now - _lastPreviewAnimationSampleTime), 0f, MaxDeltaTime);
+			float delta = Mathf.Clamp((float) (now - _lastPreviewAnimationSampleTime), 0f, PlaybackMaxDeltaTime);
 			_lastPreviewAnimationSampleTime = now;
 
 			if (delta > 0f)
@@ -1868,6 +1870,9 @@ namespace NoodleHammer.PreviewForge.Editor
 
 		private void LogGridDiagnosticsState(string state)
 		{
+			if (!PreviewSettings.EnableDiagnostics)
+				return;
+
 			bool hasCanvas = _previewRoot != null && _previewRoot.GetComponentInChildren<Canvas>(true) != null;
 			bool hasTmpUi = HasComponentInChildren(_previewRoot, TmpTextMeshProUiType);
 			bool hasTmpMesh = HasComponentInChildren(_previewRoot, TmpTextMeshProType);

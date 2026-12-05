@@ -1,6 +1,4 @@
 using UnityEditor;
-using UnityEngine;
-using UnityEngine.Rendering;
 // Resolves effective preview mode behavior from settings and runtime overrides, including 2D and 3D mode decisions.
 
 namespace NoodleHammer.PreviewForge.Editor
@@ -50,8 +48,8 @@ namespace NoodleHammer.PreviewForge.Editor
         public static PreviewModeContext Resolve(PreviewModeOverride modeOverride)
         {
             bool editorMode2D = IsEditorDefaultBehavior2D();
-            bool urp2D = IsUrp2DRendererActive();
             PreviewRenderPipelineKind kind = PreviewRenderCompatibilityUtility.DetectCurrentPipelineKind();
+            bool urp2D = kind == PreviewRenderPipelineKind.Urp2D;
 
             bool cameraIs2D = ResolveCameraIs2DForTests(modeOverride, editorMode2D);
 
@@ -60,47 +58,7 @@ namespace NoodleHammer.PreviewForge.Editor
 
         private static bool IsEditorDefaultBehavior2D()
         {
-#if UNITY_2018_1_OR_NEWER
             return EditorSettings.defaultBehaviorMode == EditorBehaviorMode.Mode2D;
-#else
-            return false;
-#endif
-        }
-
-        private static bool IsUrp2DRendererActive()
-        {
-            RenderPipelineAsset pipeline = GraphicsSettings.currentRenderPipeline;
-            if (pipeline == null)
-                return false;
-
-            string pipelineTypeName = pipeline.GetType().FullName ?? pipeline.GetType().Name ?? string.Empty;
-            if (pipelineTypeName.IndexOf("UniversalRenderPipeline", System.StringComparison.OrdinalIgnoreCase) < 0)
-                return false;
-
-            try
-            {
-                SerializedObject serialized = new SerializedObject(pipeline);
-                SerializedProperty rendererList = serialized.FindProperty("m_RendererDataList");
-                SerializedProperty defaultIndexProperty = serialized.FindProperty("m_DefaultRendererIndex");
-                if (rendererList == null || !rendererList.isArray || rendererList.arraySize <= 0)
-                    return false;
-
-                int defaultIndex = defaultIndexProperty != null
-                    ? Mathf.Clamp(defaultIndexProperty.intValue, 0, rendererList.arraySize - 1)
-                    : 0;
-
-                SerializedProperty rendererEntry = rendererList.GetArrayElementAtIndex(defaultIndex);
-                Object rendererData = rendererEntry != null ? rendererEntry.objectReferenceValue : null;
-                if (rendererData == null)
-                    return false;
-
-                string rendererTypeName = rendererData.GetType().FullName ?? rendererData.GetType().Name ?? string.Empty;
-                return rendererTypeName.IndexOf("Renderer2DData", System.StringComparison.OrdinalIgnoreCase) >= 0;
-            }
-            catch
-            {
-                return false;
-            }
         }
     }
 }

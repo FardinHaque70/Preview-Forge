@@ -28,6 +28,7 @@ namespace NoodleHammer.PreviewForge.Editor
         private PreviewToolbarItem _visualModeItem;
         private Action _requestRepaint;
         private bool _updateRegistered;
+        private double _lastUpdateTickTime;
 
         public PrefabPreviewTargetKind Kind => PrefabPreviewTargetKind.Model;
 
@@ -337,10 +338,17 @@ namespace NoodleHammer.PreviewForge.Editor
                 return;
             }
 
+            // Background motion (turntable, smoothing, animation) redraws at the Preview FPS setting
+            // instead of every editor update; input still repaints immediately from Draw.
+            double now = EditorApplication.timeSinceStartup;
+            if (now - _lastUpdateTickTime < 1.0 / PreviewSettings.RefreshFps)
+                return;
+
+            _lastUpdateTickTime = now;
             if (_session.TickInteraction())
                 RequestRepaint();
 
-            if (!_session.HasPendingCameraMotion)
+            if (!_session.HasPendingCameraMotion && !_session.HasPendingAnimationPlayback)
                 DisableUpdate();
         }
         #endregion

@@ -79,6 +79,8 @@ namespace NoodleHammer.PreviewForge.Editor
         public PrefabThumbnailAssetKind AssetKind;
         public PrefabThumbnailSurface Surface;
         public Texture2D Texture;
+        // Editor time this record was last drawn; the memory cache never evicts what is on screen.
+        public double LastDrawnTime;
 
         public bool IsValid => Texture != null;
     }
